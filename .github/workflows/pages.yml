@@ -1,0 +1,75 @@
+# Baut jede Woche das Kartenpaket (neue Sets, Bilder-Links, Bannlisten, Legalitäten, Preise, deutsche Texte)
+# und veröffentlicht App + Paket auf GitHub Pages. Läuft außerdem bei jedem Push auf main (dann mit dem
+# zwischengespeicherten Paket der Woche) und kann unter "Actions" von Hand gestartet werden.
+# Voraussetzung: Einstellungen → Pages → Source: "GitHub Actions".
+name: App und Kartenpaket veröffentlichen
+
+on:
+  schedule:
+    - cron: '17 3 * * 1'   # montags 03:17 UTC
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Tests
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+
+      - name: Kalenderwoche bestimmen
+        id: week
+        run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+
+      - name: Kartenpaket dieser Woche aus dem Cache
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: data-cache
+          key: kartenpaket-${{ steps.week.outputs.week }}-${{ hashFiles('src/core/**', 'tools/build-data.mjs') }}
+
+      - name: Kartenpaket bauen (Scryfall-Massendaten)
+        if: steps.cache.outputs.cache-hit != 'true' || github.event_name != 'push'
+        run: node tools/build-data.mjs --out data-cache
+
+      - name: Seite zusammenstellen
+        run: |
+          mkdir -p _site
+          cp -r index.html manifest.webmanifest sw.js _headers .nojekyll css icons src _site/
+          cp -r data-cache _site/data
+          du -sh _site/data
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
