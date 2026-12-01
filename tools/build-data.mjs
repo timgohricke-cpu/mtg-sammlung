@@ -66,6 +66,19 @@ export async function* streamJsonArray(chunks) {
   }
 }
 
+/** JSON Lines: ein Objekt pro Zeile (aktuelles Scryfall-Format "*.jsonl.gz"). */
+export async function* streamJsonLines(chunks) {
+  let rest = '';
+  for await (const chunk of chunks) {
+    const text = rest + (typeof chunk === 'string' ? chunk : chunk.toString('utf8'));
+    const lines = text.split('\n');
+    rest = lines.pop();
+    for (const line of lines) { const t = line.trim(); if (t.startsWith('{')) yield t; }
+  }
+  const t = rest.trim();
+  if (t.startsWith('{')) yield t;
+}
+
 /** Utf-8-sicheres Zerlegen eines Byte-Streams in Text-Stücke. */
 async function* decodeStream(stream) {
   const dec = new TextDecoder('utf-8');
@@ -152,8 +165,8 @@ async function getJson(url) {
   return res.json();
 }
 
-async function* parsedCards(textChunks) {
-  for await (const objText of streamJsonArray(textChunks)) {
+async function* parsedCards(textChunks, lines = false) {
+  for await (const objText of (lines ? streamJsonLines(textChunks) : streamJsonArray(textChunks))) {
     // Schneller Vorfilter: nur Englisch und Deutsch parsen
     if (!/"lang"\s*:\s*"(?:en|de)"/.test(objText)) continue;
     try { yield JSON.parse(objText); } catch { /* defekter Eintrag – überspringen */ }
@@ -166,8 +179,10 @@ async function main() {
   const started = Date.now();
   const rawSets = args.sets ? JSON.parse(readFileSync(args.sets, 'utf8')).data : (await getJson('https://api.scryfall.com/sets')).data;
   let chunks;
+  let lines = false;
   if (args.input) {
     chunks = decodeStream(createReadStream(args.input));
+    lines = /\.jsonl$/.test(args.input);
   } else {
     const bulk = await getJson('https://api.scryfall.com/bulk-data');
     const list = Array.isArray(bulk.data) ? bulk.data : [];
@@ -179,9 +194,10 @@ async function main() {
       all = { ...all, ...(await getJson(all.uri)) };
       console.log('all_cards-Details:', JSON.stringify(all).slice(0, 800));
     }
-    const link = all && (all.download_uri || all.download_url || Object.values(all).find((v) => typeof v === 'string' && /^https:\/\/[^\s]*scryfall\.(io|com)\/[^\s]*\.json(\.gz)?$/.test(v)));
+    const link = all && (all.jsonl_download_uri || all.download_uri);
     if (!link || !/^https:\/\/([a-z0-9-]+\.)*scryfall\.(io|com)\//.test(String(link))) throw new Error('all_cards nicht gefunden');
     all.download_uri = link;
+    all.size = all.size || all.compressed_size;
     console.log(`Lade ${all.download_uri} (${Math.round(all.size / 1048576)} MB, Stand ${all.updated_at})`);
     const res = await fetch(all.download_uri, { headers: { 'User-Agent': UA } });
     if (!res.ok || !res.body) throw new Error('Download fehlgeschlagen: ' + res.status);
@@ -189,8 +205,9 @@ async function main() {
     // .json.gz ohne Content-Encoding: selbst entpacken
     if (/\.gz$/.test(all.download_uri) && !/gzip/.test(res.headers.get('content-encoding') || '')) body = body.pipeThrough(new DecompressionStream('gzip'));
     chunks = decodeStream(body);
+    lines = /\.jsonl(\.gz)?$/.test(all.download_uri);
   }
-  const pkg = await buildPackage(parsedCards(chunks), rawSets);
+  const pkg = await buildPackage(parsedCards(chunks, lines), rawSets);
   const manifest = writePackage(out, pkg);
   const mb = (n) => (n / 1048576).toFixed(1) + ' MB';
   const total = manifest.oracle.bytes + manifest.sets.reduce((s, e) => s + e.bytes, 0);

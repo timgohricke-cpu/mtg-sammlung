@@ -28,7 +28,7 @@ import { OPPONENTS, opponentLibrary } from '../src/core/opponents.js';
 import * as codec from '../src/core/codec.js';
 import { createPackageClient, PackageError } from '../src/data/package.js';
 import { banlistFromOracle } from '../src/data/repository.js';
-import { buildPackage, writePackage, streamJsonArray } from '../tools/build-data.mjs';
+import { buildPackage, writePackage, streamJsonArray, streamJsonLines } from '../tools/build-data.mjs';
 
 // ============================================================================================
 // Testdaten: simulierte Scryfall-Rohdaten
@@ -2600,6 +2600,21 @@ describe('Kartenpaket: Builder', () => {
       for await (const o of streamJsonArray(chunks)) out.push(JSON.parse(o));
       assert.deepEqual(out, objs, `Stückgröße ${size}`);
     }
+  });
+
+  test('streamJsonLines: eine Karte pro Zeile, auch über Stückgrenzen (Scryfall *.jsonl.gz)', async () => {
+    const objs = [{ a: 'x\\ny' }, { b: [1, 2] }, { c: '{ }' }];
+    const text = objs.map((o) => JSON.stringify(o)).join('\n') + '\n';
+    for (const size of [1, 5, 1000]) {
+      const chunks = [];
+      for (let i = 0; i < text.length; i += size) chunks.push(text.slice(i, i + size));
+      const out = [];
+      for await (const o of streamJsonLines(chunks)) out.push(JSON.parse(o));
+      assert.deepEqual(out, objs, `Stückgröße ${size}`);
+    }
+    const noTrailing = [];
+    for await (const o of streamJsonLines(['{"x":1}\n{"y":2}'])) noTrailing.push(JSON.parse(o));
+    assert.deepEqual(noTrailing, [{ x: 1 }, { y: 2 }]);
   });
 
   test('buildPackage + writePackage: deutsche Daten, Sets, Oracle, Manifest mit Prüfsummen', async () => {
