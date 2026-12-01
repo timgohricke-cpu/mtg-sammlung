@@ -8,7 +8,7 @@ export const STORES = Object.freeze({
   sets: { keyPath: 'code' },
   cards: { keyPath: 'id', indexes: { set: 'set', identity: 'identity' } },
   setStatus: { keyPath: 'code' },
-  identities: { keyPath: 'identity' },
+  oracle: { keyPath: 'identity' },
   collection: { keyPath: 'id', indexes: { identity: 'identity' } },
   packs: { keyPath: 'pid', autoIncrement: true },
   decks: { keyPath: 'id' },
@@ -18,11 +18,14 @@ export const STORES = Object.freeze({
 const STORES_BY_VERSION = {
   1: ['meta', 'sets', 'cards', 'setStatus', 'identities', 'collection', 'packs'],
   2: ['decks'],
+  3: ['oracle'],
 };
+/** Stores früherer Versionen (nur noch für die Migration nötig). */
+const LEGACY_STORES = { identities: { keyPath: 'identity' } };
 
 function createStores(db, names) {
   for (const name of names) {
-    const def = STORES[name];
+    const def = STORES[name] || LEGACY_STORES[name];
     if (db.objectStoreNames.contains(name)) continue;
     const store = db.createObjectStore(name, { keyPath: def.keyPath, autoIncrement: !!def.autoIncrement });
     for (const [idx, path] of Object.entries(def.indexes || {})) store.createIndex(idx, path, { unique: false });
@@ -37,6 +40,12 @@ export const DB_MIGRATIONS = [
   null,
   (db) => createStores(db, STORES_BY_VERSION[1]),
   (db) => createStores(db, STORES_BY_VERSION[2]), // 2.0: Decks
+  (db, tx) => { // 3.0: kompaktes Format – alter Karten-Cache wird verworfen (Sammlung, Decks, Einstellungen bleiben)
+    if (db.objectStoreNames.contains('identities')) db.deleteObjectStore('identities');
+    createStores(db, STORES_BY_VERSION[3]);
+    tx.objectStore('cards').clear();
+    tx.objectStore('setStatus').clear();
+  },
 ];
 
 const req = (r) => new Promise((resolve, reject) => { r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error); });
@@ -70,6 +79,13 @@ export class IndexedDbAdapter {
   }
 
   get(store, key) { return this._run(store, 'readonly', (s) => s.get(key)).then((v) => v ?? null); }
+  async getMany(store, keys) {
+    const tx = this.db.transaction(store, 'readonly');
+    const s = tx.objectStore(store);
+    const out = await Promise.all(keys.map((k) => req(s.get(k))));
+    await txDone(tx);
+    return out.map((v) => v ?? null);
+  }
   getAll(store) { return this._run(store, 'readonly', (s) => s.getAll()); }
   getAllByIndex(store, index, value) { return this._run(store, 'readonly', (s) => s.index(index).getAll(value)); }
   put(store, value) { return this._run(store, 'readwrite', (s) => s.put(value)); }
@@ -106,6 +122,7 @@ export class MemoryAdapter {
   }
   clone(v) { return v == null ? v : structuredClone(v); }
   async get(store, key) { return this.clone(this._s(store).get(key) ?? null); }
+  async getMany(store, keys) { return keys.map((k) => this.clone(this._s(store).get(k) ?? null)); }
   async getAll(store) { return [...this._s(store).values()].map((v) => this.clone(v)); }
   async getAllByIndex(store, index, value) {
     const path = STORES[store].indexes[index];

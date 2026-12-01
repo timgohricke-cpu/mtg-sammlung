@@ -110,7 +110,8 @@ export function mount(container, ctx) {
   const renderUpd = async () => {
     const at = await repo.lastUpdate();
     const bl = await repo.getBanlist();
-    updInfo.textContent = `Letztes Wochen-Update: ${at ? new Date(at).toLocaleString('de-DE') : 'noch nie'} · Bannlisten: ${bl ? new Date(bl.fetchedAt).toLocaleDateString('de-DE') + ` (${Object.keys(bl.formats).length} Formate)` : 'noch nicht geladen'}`;
+    const pkg = await repo.packageInfo();
+    updInfo.textContent = `${pkg ? `Kartenstand: ${pkg.generatedAt ? new Date(pkg.generatedAt).toLocaleDateString('de-DE') : '–'} · ` : 'Kartenpaket noch nicht geladen · '}Letztes Wochen-Update: ${at ? new Date(at).toLocaleString('de-DE') : 'noch nie'} · Bannlisten: ${bl ? new Date(bl.fetchedAt).toLocaleDateString('de-DE') + ` (${Object.keys(bl.formats).length} Formate)` : 'noch nicht geladen'}`;
   };
   const autoBox = h('input', { type: 'checkbox', checked: s.autoUpdate !== false });
   autoBox.addEventListener('change', () => repo.updateSettings({ autoUpdate: autoBox.checked }));
@@ -135,10 +136,7 @@ export function mount(container, ctx) {
       updInfo, updProgress, h('div', { class: 'row wrap' }, updBtn)),
     h('section', { class: 'card-section' },
       h('h2', { text: 'Anzeige' }),
-      radioGroup('cardLanguage', 'Kartensprache', [
-        { value: 'de', label: 'Deutsch (Englisch, wenn es keine deutsche Version gibt)' },
-        { value: 'en', label: 'Englisch' },
-      ], s.cardLanguage, (v) => repo.updateSettings({ cardLanguage: v })),
+      h('p', { class: 'muted small', text: 'Karten werden auf Deutsch gespeichert und angezeigt – Englisch nur, wenn es keine deutsche Version gibt.' }),
       radioGroup('startMode', 'Beim Öffnen der App', [
         { value: 'sets', label: 'Sets-Modus' },
         { value: 'cards', label: 'Karten-Modus' },

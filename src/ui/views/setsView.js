@@ -3,6 +3,7 @@
 import { h, fill } from '../dom.js';
 import { progressBar } from '../components/overlay.js';
 import { installBanner } from '../components/installBanner.js';
+import { startPackageDownload } from '../components/packageLoader.js';
 import { sanitizeSearch, safeImageUrl } from '../../core/security.js';
 import { SET_TYPE_LABEL } from '../../config.js';
 
@@ -37,10 +38,12 @@ export function mount(container, ctx) {
   dlBtn.addEventListener('click', async () => {
     if (abort) { abort.abort(); return; }
     const missing = repo.visibleSets().filter((s) => !repo.isSetLoaded(s.code)).length;
+    const manifest = await repo.packageManifest();
+    if (manifest) { startPackageDownload(ctx); return; }
     if (missing === 0) { toast('Alle sichtbaren Sets sind schon geladen.'); return; }
     const ok = await ctx.confirm({
       title: 'Alle Sets herunterladen?',
-      text: `${missing} Sets werden nacheinander von Scryfall geladen (englische und deutsche Karten). Das dauert einige Minuten und braucht 100–250 MB Speicher. WLAN empfohlen. Du kannst jederzeit abbrechen.`,
+      text: `${missing} Sets werden nacheinander von Scryfall geladen. Das dauert länger und braucht viel Datenvolumen – WLAN empfohlen. Du kannst jederzeit abbrechen.`,
       confirmLabel: 'Herunterladen',
     });
     if (!ok) return;

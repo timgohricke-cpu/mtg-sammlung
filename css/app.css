@@ -393,3 +393,6 @@ details.english summary { cursor: pointer; color: var(--muted); font-size: .85re
 .deck-card-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .deck-line .mana-cost { flex: none; margin: 0; }
 .deck-line .deck-card-name { overflow-wrap: anywhere; }
+/* Kartenpaket-Download */
+.pkg-banner { position: fixed; left: .6rem; right: .6rem; bottom: calc(var(--nav-h) + var(--safe-b) + .5rem); z-index: 55; display: flex; align-items: center; gap: .7rem; padding: .7rem .9rem; border-radius: 14px; background: var(--surface-2); border: 1px solid var(--accent-2); box-shadow: 0 8px 24px rgb(0 0 0 / .35); }
+.pkg-text { flex: 1; display: flex; flex-direction: column; gap: .3rem; font-size: .88rem; }

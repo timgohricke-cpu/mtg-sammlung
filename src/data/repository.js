@@ -1,20 +1,24 @@
-// Repository = Dienstschicht der App. Verbindet Speicher, Scryfall-Client und Sammlung.
+// Repository = Dienstschicht der App. Verbindet Speicher, Datenpaket, Scryfall-Client und Sammlung.
 // Die Oberfläche spricht ausschließlich mit dieser Klasse.
+// Gespeichert wird kompakt (core/codec.js): Karteninfos einmal pro Karte im Store "oracle", Drucke schlank im Store "cards".
 import { DEFAULT_SETTINGS, CARD_DATA_VERSION } from '../config.js';
 import { Collection } from '../core/collection.js';
-import { buildGroups, summarize, mergeSummary } from '../core/groups.js';
+import { buildGroups, summarize } from '../core/groups.js';
 import { buildExport, parseImport } from '../core/schema.js';
 import { isSetCode, isUuid } from '../core/security.js';
 import { printScore, standardFinish } from '../core/variants.js';
 import { createBus } from '../core/events.js';
 import { sanitizeDeck } from '../core/decks.js';
 import { FORMATS, DIGITAL_FORMATS } from '../core/formats.js';
+import { encodeOracle, decodeOracle, encodePrint, decodePrint, oracleToSummary, LEG_ORDER } from '../core/codec.js';
+import { validSet } from '../core/model.js';
 
 const SETS_MAX_AGE_MS = 3 * 24 * 3600 * 1000;
 export const WEEK_MS = 7 * 24 * 3600 * 1000;
-/** Höchstens so viele veraltete Sets werden pro Wochen-Update im Hintergrund neu geladen (Rest beim nächsten Start). */
+/** Höchstens so viele veraltete Sets werden pro Wochen-Update (ohne Paket) neu geladen (Rest beim nächsten Start). */
 const STALE_SETS_PER_RUN = 40;
 const PRINT_CACHE_SIZE = 6;
+const PACKAGE_PARALLEL = 4;
 
 export function localDate(now = new Date()) {
   const y = now.getFullYear();
@@ -23,10 +27,20 @@ export function localDate(now = new Date()) {
   return `${y}-${m}-${d}`;
 }
 
+/** Wählt für die Übersicht den besseren Standarddruck: mit deutscher Version, sonst den neueren. */
+function preferSp(a, b) {
+  if (!a) return b;
+  if (!b) return a;
+  const deA = !!a.di; const deB = !!b.di;
+  if (deA !== deB) return deA ? a : b;
+  return (b.rel || '') >= (a.rel || '') ? b : a;
+}
+
 export class Repository {
-  constructor({ storage, api, bus = createBus(), now = () => Date.now() }) {
+  constructor({ storage, api, pkg = null, bus = createBus(), now = () => Date.now() }) {
     this.storage = storage;
     this.api = api;
+    this.pkg = pkg;
     this.bus = bus;
     this.now = now;
     this.settings = { ...DEFAULT_SETTINGS };
@@ -34,7 +48,9 @@ export class Repository {
     this.sets = [];
     this.setStatus = new Map();
     this.printCache = new Map(); // LRU: code -> prints
+    this.oracleCache = new Map(); // identity -> dekodierter Oracle-Datensatz
     this.summaries = null;
+    this.manifestCache = null;
   }
 
   async init() {
@@ -59,12 +75,16 @@ export class Repository {
     const fresh = meta && this.now() - meta.value < SETS_MAX_AGE_MS;
     if (!force && fresh && this.sets.length) return this.sets;
     const sets = await this.api.fetchSets(signal);
+    await this._saveSets(sets);
+    return sets;
+  }
+
+  async _saveSets(sets) {
     await this.storage.clear('sets');
     await this.storage.putMany('sets', sets);
     await this.storage.put('meta', { key: 'setsFetchedAt', value: this.now() });
     this.sets = sets;
     this.bus.emit('sets', sets);
-    return sets;
   }
 
   visibleSets() {
@@ -139,7 +159,28 @@ export class Repository {
     return { owned, total, percent: total ? Math.round((owned / total) * 1000) / 10 : 0 };
   }
 
-  /** Lädt alle Drucke eines Sets (aus dem Cache oder von Scryfall). */
+  // ---------- Kompakter Speicher ----------
+  async _oracles(identities) {
+    const missing = [...new Set(identities)].filter((id) => !this.oracleCache.has(id));
+    if (missing.length) {
+      const recs = await this.storage.getMany('oracle', missing);
+      recs.forEach((r, i) => { const o = r ? decodeOracle(r) : null; if (o) this.oracleCache.set(missing[i], o); });
+    }
+    return this.oracleCache;
+  }
+
+  async _decodeRecords(records) {
+    const oracles = await this._oracles(records.map((r) => r.identity));
+    const setsByCode = new Map(this.sets.map((s) => [s.code, s]));
+    const out = [];
+    for (const r of records) {
+      const p = decodePrint(r, oracles.get(r.identity), setsByCode.get(r.set));
+      if (p) out.push(p);
+    }
+    return out;
+  }
+
+  /** Lädt alle Drucke eines Sets (Speicher → Datenpaket → Scryfall). */
   async getSetPrints(code, { force = false, signal, onProgress } = {}) {
     if (!isSetCode(code)) throw new Error('Ungültiger Set-Code');
     if (!force && this.printCache.has(code)) {
@@ -149,10 +190,17 @@ export class Repository {
     }
     let prints;
     if (!force && this.isSetLoaded(code)) {
-      prints = await this.storage.getAllByIndex('cards', 'set', code);
+      prints = await this._decodeRecords(await this.storage.getAllByIndex('cards', 'set', code));
     } else {
-      prints = await this.api.fetchSetCards(code, { signal, onProgress });
-      await this._storeSet(code, prints);
+      const entry = await this._packageEntry(code, signal);
+      if (entry) {
+        if (onProgress) onProgress({ loaded: 0, total: entry.prints || 0, phase: 'pkg' });
+        prints = await this._installPackageSet(entry, signal);
+      } else {
+        prints = await this.api.fetchSetCards(code, { signal, onProgress });
+        await this._storeSet(code, prints);
+        prints = await this._decodeRecords(await this.storage.getAllByIndex('cards', 'set', code));
+      }
     }
     this._remember(code, prints);
     return prints;
@@ -163,22 +211,36 @@ export class Repository {
     while (this.printCache.size > PRINT_CACHE_SIZE) this.printCache.delete(this.printCache.keys().next().value);
   }
 
+  /** Speichert von Scryfall geladene Drucke kompakt und führt die Oracle-Datensätze zusammen. */
   async _storeSet(code, prints) {
     await this.storage.deleteByIndex('cards', 'set', code);
-    await this.storage.putMany('cards', prints);
+    await this.storage.putMany('cards', prints.map(encodePrint));
     const groups = buildGroups(prints, 'set');
-    const updates = [];
-    for (const g of groups) {
-      const existing = await this.storage.get('identities', g.identity);
-      updates.push(mergeSummary(existing, summarize(g)));
-    }
-    await this.storage.putMany('identities', updates);
-    const status = { code, v: CARD_DATA_VERSION, loadedAt: this.now(), identities: groups.map((g) => g.identity), prints: prints.length };
+    const existing = await this.storage.getMany('oracle', groups.map((g) => g.identity));
+    const updates = groups.map((g, i) => {
+      const old = existing[i];
+      const sp = preferSp(old && old.sp, encodePrint(g.standard));
+      const rel = [old && old.rel, g.released].filter(Boolean).sort()[0];
+      const sets = [...new Set([...(old && old.sets ? old.sets : []), ...g.sets])];
+      // Die frisch geladenen Karteninfos sind aktueller; deutscher Text bleibt erhalten, falls er nur im alten Datensatz steht.
+      const base = g.prints.find((p) => p.de) || g.standard;
+      const rec = encodeOracle(base, { sets, rel, sp });
+      if (old && !rec.dn && old.dn) Object.assign(rec, { dn: old.dn, dt: old.dt, dx: old.dx }) && delete rec.x;
+      return rec;
+    });
+    await this.storage.putMany('oracle', updates);
+    for (const g of groups) this.oracleCache.delete(g.identity);
+    await this._finishSet(code, groups.map((g) => g.identity), prints.length, {});
+    await this._reconcile(prints);
+    this.bus.emit('set-loaded', code);
+  }
+
+  async _finishSet(code, identities, count, extra) {
+    const status = { code, v: CARD_DATA_VERSION, loadedAt: this.now(), identities: [...new Set(identities)], prints: count, ...extra };
     await this.storage.put('setStatus', status);
     this.setStatus.set(code, status);
     this.summaries = null;
-    await this._reconcile(prints);
-    this.bus.emit('set-loaded', code);
+    this.printCache.delete(code);
   }
 
   /** Ergänzt Sammlungseinträge mit aktuellen Daten (z. B. nach Import alter Sicherungen). */
@@ -201,8 +263,106 @@ export class Repository {
     }
   }
 
-  /** Lädt alle sichtbaren, noch nicht geladenen Sets nacheinander herunter. */
+  // ---------- Datenpaket (wöchentlich von GitHub gebaut) ----------
+  /** Manifest des Datenpakets oder null (kein Paket / offline). Wird pro Sitzung zwischengespeichert. */
+  async packageManifest({ signal, fresh = false } = {}) {
+    if (!this.pkg) return null;
+    if (this.manifestCache && !fresh) return this.manifestCache;
+    try { this.manifestCache = await this.pkg.manifest({ signal }); } catch { this.manifestCache = null; }
+    return this.manifestCache;
+  }
+
+  async packageInfo() {
+    const m = await this.storage.get('meta', 'package');
+    return m ? m.value : null;
+  }
+
+  async _packageEntry(code, signal) {
+    const installed = await this.packageInfo();
+    if (!installed) return null;
+    const m = await this.packageManifest({ signal });
+    return m ? m.sets.find((s) => s.code === code) || null : null;
+  }
+
+  async _installPackageSet(entry, signal) {
+    const raw = await this.pkg.set(entry, { signal });
+    const records = [];
+    const identities = [];
+    for (const r of raw.slice(0, 20000)) {
+      if (!r || r.set !== entry.code) continue;
+      records.push(r);
+      identities.push(r.identity);
+    }
+    const prints = await this._decodeRecords(records); // prüft jeden Datensatz
+    const valid = new Set(prints.map((p) => p.id));
+    await this.storage.deleteByIndex('cards', 'set', entry.code);
+    await this.storage.putMany('cards', records.filter((r) => valid.has(r.id)));
+    await this._finishSet(entry.code, prints.map((p) => p.identity), prints.length, { hash: entry.hash, pkg: true });
+    await this._reconcile(prints);
+    this.bus.emit('set-loaded', entry.code);
+    return prints;
+  }
+
+  /**
+   * Installiert bzw. aktualisiert das Datenpaket: Set-Liste, alle Karteninfos (deutsch, Englisch als Ersatz),
+   * Bannlisten (aus den Legalitäten) und alle sichtbaren Sets. Nur geänderte Dateien werden geladen.
+   * @returns {{ available, sets, skipped, bytes, failed }}
+   */
+  async installPackage({ signal, onProgress, onlyVisible = true } = {}) {
+    const m = await this.packageManifest({ signal, fresh: true });
+    if (!m) return { available: false };
+    const step = (text, done, total) => onProgress && onProgress({ text, done, total });
+    const installed = (await this.packageInfo()) || {};
+    // Set-Liste aus dem Paket
+    const sets = m.sets.map(validSet).filter(Boolean);
+    if (sets.length) await this._saveSets(sets);
+    let bytes = 0;
+    // Karteninfos (einmal pro Karte)
+    if (installed.oracleHash !== m.oracle.hash) {
+      step('Lade Karteninfos…', 0, 1);
+      const records = await this.pkg.oracle(m.oracle.hash, { signal });
+      const clean = [];
+      for (const r of records) { const o = decodeOracle(r); if (o) clean.push(r); }
+      await this.storage.clear('oracle');
+      await this.storage.putMany('oracle', clean);
+      this.oracleCache.clear();
+      bytes += m.oracle.bytes;
+      await this.storage.put('meta', { key: 'banlist', value: banlistFromOracle(clean, this.now()) });
+      this.bus.emit('banlist', null);
+    }
+    await this.storage.put('meta', { key: 'package', value: { ...installed, generatedAt: m.generatedAt, oracleHash: m.oracle.hash, installedAt: this.now() } });
+    // Sets (parallel laden, nur geänderte)
+    const hidden = new Set(this.settings.hiddenSetTypes || []);
+    const todo = m.sets.filter((e) => {
+      const set = sets.find((s) => s.code === e.code);
+      if (onlyVisible && set && hidden.has(set.type)) return false;
+      const st = this.setStatus.get(e.code);
+      return !(st && st.v === CARD_DATA_VERSION && st.hash === e.hash);
+    });
+    let done = 0;
+    const failed = [];
+    const queue = [...todo];
+    const worker = async () => {
+      while (queue.length) {
+        if (signal && signal.aborted) return;
+        const e = queue.shift();
+        try { await this._installPackageSet(e, signal); bytes += Number(e.bytes) || 0; } catch { if (!(signal && signal.aborted)) failed.push(e.code); }
+        done++;
+        step(`Sets: ${done} von ${todo.length}`, done, todo.length);
+      }
+    };
+    await Promise.all(Array.from({ length: PACKAGE_PARALLEL }, worker));
+    this.summaries = null;
+    this.bus.emit('package', { generatedAt: m.generatedAt });
+    return { available: true, sets: done - failed.length, skipped: m.sets.length - todo.length, bytes, failed, generatedAt: m.generatedAt };
+  }
+
+  /** Lädt alle sichtbaren, noch nicht geladenen Sets – über das Datenpaket, sonst einzeln von Scryfall. */
   async downloadAllSets({ signal, onProgress, includeLoaded = false } = {}) {
+    if (await this.packageManifest({ signal })) {
+      const r = await this.installPackage({ signal, onProgress: ({ done, total, text }) => onProgress && onProgress({ done, total, current: { name: text } }) });
+      return { done: r.sets, total: r.sets + r.failed.length, failed: r.failed, package: true };
+    }
     const todo = this.visibleSets().filter((s) => includeLoaded || !this.isSetLoaded(s.code));
     let done = 0;
     const failed = [];
@@ -222,13 +382,19 @@ export class Repository {
 
   // ---------- Globale Ansicht ----------
   async getAllSummaries() {
-    if (!this.summaries) this.summaries = await this.storage.getAll('identities');
+    if (!this.summaries) {
+      const setsByCode = new Map(this.sets.map((s) => [s.code, s]));
+      const loaded = new Set([...this.setStatus.keys()]);
+      this.summaries = (await this.storage.getAll('oracle'))
+        .map((r) => { const o = decodeOracle(r); if (o) o.sets = o.sets.filter((c) => loaded.has(c)); return o && o.sets.length ? oracleToSummary(o, setsByCode) : null; })
+        .filter(Boolean);
+    }
     return this.summaries;
   }
 
   /** Alle bekannten Drucke einer Karten-Identität (aus allen geladenen Sets). */
   async printsForIdentity(identity) {
-    return this.storage.getAllByIndex('cards', 'identity', identity);
+    return this._decodeRecords(await this.storage.getAllByIndex('cards', 'identity', identity));
   }
 
   /** Holt alle Drucke einer Karte über alle Sets von Scryfall und speichert sie. */
@@ -236,11 +402,17 @@ export class Repository {
     if (!isUuid(oracleId)) return [];
     const prints = await this.api.fetchPrintsByOracle(oracleId, { signal });
     // Bereits vollständig geladene Sets behalten ihre Daten; neue Drucke werden ergänzt.
-    const known = new Set((await Promise.all(prints.map((p) => this.storage.get('cards', p.id)))).filter(Boolean).map((p) => p.id));
+    const known = new Set((await this.storage.getMany('cards', prints.map((p) => p.id))).filter(Boolean).map((p) => p.id));
     const fresh = prints.filter((p) => !known.has(p.id));
-    if (fresh.length) await this.storage.putMany('cards', fresh);
+    if (fresh.length) {
+      await this.storage.putMany('cards', fresh.map(encodePrint));
+      const ids = [...new Set(fresh.map((p) => p.identity))];
+      const have = await this.storage.getMany('oracle', ids);
+      const missing = ids.filter((id, i) => !have[i]).map((id) => fresh.find((p) => p.identity === id && p.de) || fresh.find((p) => p.identity === id));
+      if (missing.length) await this.storage.putMany('oracle', missing.map((p) => encodeOracle(p)));
+    }
     await this._reconcile(prints);
-    return prints;
+    return this._decodeRecords(await this.storage.getMany('cards', prints.map((p) => p.id)).then((r) => r.filter(Boolean)));
   }
 
   // ---------- Sammlung ----------
@@ -367,6 +539,21 @@ export class Repository {
     const report = { newSets: [], refreshed: 0, banlists: 0, failed: [] };
     const step = (text, done = 0, total = 0) => onProgress && onProgress({ text, done, total });
     const before = new Set(this.sets.map((s) => s.code));
+    // Bevorzugt: wöchentlich gebautes Datenpaket (neue Sets mit Bildern, Bannlisten, Legalitäten, Preise).
+    if (await this.packageInfo() && await this.packageManifest({ signal, fresh: true })) {
+      step('Prüfe Kartenpaket…');
+      const r = await this.installPackage({ signal, onProgress });
+      report.newSets = this.visibleSets().filter((s) => !before.has(s.code) && before.size > 0).map((s) => s.code);
+      report.refreshed = r.sets;
+      report.failed = r.failed;
+      report.banlists = Object.keys(((await this.getBanlist()) || { formats: {} }).formats).length;
+      report.remaining = 0;
+      report.package = true;
+      if (!(signal && signal.aborted) && !r.failed.length) await this.storage.put('meta', { key: 'weeklyUpdateAt', value: this.now() });
+      step('Fertig', 1, 1);
+      this.bus.emit('weekly-update', report);
+      return report;
+    }
     step('Set-Liste wird aktualisiert…');
     await this.refreshSets({ force: true, signal });
     const anyLoaded = this.visibleSets().some((s) => this.setStatus.has(s.code));
@@ -436,9 +623,12 @@ export class Repository {
 
   // ---------- Aufräumen ----------
   async clearCache() {
-    for (const s of ['cards', 'setStatus', 'identities', 'sets']) await this.storage.clear(s);
+    for (const s of ['cards', 'setStatus', 'oracle', 'sets']) await this.storage.clear(s);
     await this.storage.delete('meta', 'setsFetchedAt');
+    await this.storage.delete('meta', 'package');
     this.setStatus.clear();
+    this.oracleCache.clear();
+    this.manifestCache = null;
     this.printCache.clear();
     this.summaries = null;
     this.sets = [];
@@ -468,4 +658,19 @@ export function flattenSummary(s) {
     power: st.power || '', toughness: st.toughness || '', producedMana: st.producedMana || [], img: st.img || null,
     de: st.de || null, standard: st, sets: s.sets || [],
   };
+}
+
+/** Bannlisten aus den Legalitäten des Datenpakets ableiten (gleiche Form wie refreshBanlists). */
+export function banlistFromOracle(records, now = Date.now()) {
+  const formats = {};
+  for (const f of LEG_ORDER) formats[f] = { banned: [], restricted: [] };
+  for (const r of records) {
+    const o = decodeOracle(r);
+    if (!o || !o.oracleId) continue;
+    for (const f of LEG_ORDER) {
+      if (o.legalities[f] === 'banned') formats[f].banned.push(o.oracleId);
+      else if (o.legalities[f] === 'restricted') formats[f].restricted.push(o.oracleId);
+    }
+  }
+  return { fetchedAt: now, formats, source: 'package' };
 }

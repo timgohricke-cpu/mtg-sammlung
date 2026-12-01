@@ -47,8 +47,12 @@ Ohne Node genügt jeder statische Webserver. Die App braucht keinen Build-Schrit
 die Adresse am Handy öffnen und „Zum Home-Bildschirm“ (iOS) bzw. „App installieren“ (Android) wählen.
 Netlify und Cloudflare lesen die Datei `_headers` automatisch und setzen damit die Sicherheits-Header.
 
-**Erster Start:** Unter „Sets“ ein Set antippen (es wird geladen) oder „Alle Sets herunterladen“ (einige Minuten,
-100–250 MB, besser im WLAN; pro Set werden die englischen und die deutschen Drucke geladen). Der Karten-Modus zeigt alles aus den geladenen Sets.
+**Erster Start:** Die App lädt automatisch das Kartenpaket mit allen Sets (ca. 10–15 MB Download, im Mobilfunknetz mit Rückfrage).
+Gespeichert werden nur deutsche Kartentexte und -bilder (Englisch nur, wenn es keine deutsche Version gibt).
+
+**Kartenpaket:** `.github/workflows/pages.yml` baut jeden Montag mit `tools/build-data.mjs` aus den Scryfall-Massendaten
+`data/manifest.json`, `data/oracle.json` und `data/sets/<code>.json` und veröffentlicht App + Paket auf GitHub Pages
+(Einstellungen → Pages → Source: „GitHub Actions“). Gibt es (noch) kein Paket, lädt die App Sets einzeln von Scryfall.
 
 ## Aufbau
 
@@ -70,6 +74,7 @@ src/
     filters.js        Register für Status-Filter, Kategorien und Sortierungen
     schema.js         Export/Import mit Prüfsumme, Validierung und Migrationen
     events.js         Event-Bus
+    codec.js          kompaktes Speicher-/Paketformat (nur Deutsch, Englisch als Ersatz)
     formats.js        Formate, Deckregeln, Legalität (Bannliste vor Kartendaten), Deck-Export/-Import
     decks.js          Deck-Datenmodell (anlegen, ändern, bereinigen)
     game.js           Testspiel-Engine (deterministisch)
@@ -78,6 +83,7 @@ src/
   data/
     scryfall.js       API-Client (Rate-Limit, Timeout, Retries, Größenlimit)
     storage.js        Speicher-Adapter (IndexedDB oder Arbeitsspeicher) + DB-Migrationen
+    package.js        lädt das wöchentliche Kartenpaket (gleicher Ursprung, geprüft)
     repository.js     Dienstschicht: das einzige, womit die UI spricht
   ui/
     dom.js            sicherer Element-Baukasten (kein innerHTML)

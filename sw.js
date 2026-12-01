@@ -1,7 +1,7 @@
 // Service Worker: macht die App offline-fähig. Speichert NUR die eigenen App-Dateien.
 // API-Daten liegen in IndexedDB; Bilder nutzt der normale Browser-Cache (keine undurchsichtigen Antworten im SW-Cache).
 // Bei jeder Änderung an App-Dateien VERSION erhöhen – dann wird der alte Cache gelöscht und ein Update angeboten.
-const VERSION = '2.0.1';
+const VERSION = '3.0.0';
 const CACHE = `mtg-sammlung-shell-${VERSION}`;
 
 const SHELL = [
@@ -14,6 +14,7 @@ const SHELL = [
   './icons/icon-512.png',
   './icons/icon-maskable-512.png',
   './src/config.js',
+  './src/core/codec.js',
   './src/core/collection.js',
   './src/core/decks.js',
   './src/core/events.js',
@@ -28,6 +29,7 @@ const SHELL = [
   './src/core/schema.js',
   './src/core/security.js',
   './src/core/variants.js',
+  './src/data/package.js',
   './src/data/repository.js',
   './src/data/scryfall.js',
   './src/data/storage.js',
@@ -39,6 +41,7 @@ const SHELL = [
   './src/ui/components/filterBar.js',
   './src/ui/components/installBanner.js',
   './src/ui/components/overlay.js',
+  './src/ui/components/packageLoader.js',
   './src/ui/components/setStats.js',
   './src/ui/components/symbols.js',
   './src/ui/dom.js',
@@ -76,6 +79,8 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return; // Fremde Hosts: Browser regelt das selbst
+  // Kartenpaket (./data/…) liegt in IndexedDB – nicht doppelt im SW-Cache speichern
+  if (url.pathname.startsWith(new URL('./data/', self.registration.scope).pathname)) return;
 
   if (req.mode === 'navigate') {
     event.respondWith(fetch(req).catch(() => caches.match('./index.html')));

@@ -25,6 +25,10 @@ import * as formats from '../src/core/formats.js';
 import * as decks from '../src/core/decks.js';
 import * as game from '../src/core/game.js';
 import { OPPONENTS, opponentLibrary } from '../src/core/opponents.js';
+import * as codec from '../src/core/codec.js';
+import { createPackageClient, PackageError } from '../src/data/package.js';
+import { banlistFromOracle } from '../src/data/repository.js';
+import { buildPackage, writePackage, streamJsonArray } from '../tools/build-data.mjs';
 
 // ============================================================================================
 // Testdaten: simulierte Scryfall-Rohdaten
@@ -69,7 +73,7 @@ const RAW_CARDS = [
   raw({ n: 10, oracle: 1, name: 'Lightning Bolt', set: 'bbb', cn: 10, text: BOLT, rarity: 'common', released: '2025-05-01', setName: 'BBB Masters' }),
   raw({ n: 11, oracle: 1, name: 'Lightning Bolt', set: 'bbb', cn: 11, text: BOLT, rarity: 'common', fullArt: true, promoTypes: ['serialized'], released: '2025-05-01', setName: 'BBB Masters', eur: '400' }),
   raw({ n: 12, oracle: 12, name: 'Lightning Bolt', set: 'bbb', cn: 12, text: 'Lightning Bolt deals 3 damage to target creature or player.', rarity: 'common', released: '2025-05-01', setName: 'BBB Masters' }),
-  raw({ n: 13, name: 'Counterspell', set: 'bbb', cn: 13, text: 'Counter target spell.', mana: '{U}{U}', cmc: 2, colors: ['U'], rarity: 'uncommon', released: '2025-05-01', setName: 'BBB Masters' }),
+  raw({ n: 13, name: 'Counterspell', set: 'bbb', cn: 13, text: 'Counter target spell.', mana: '{U}{U}', cmc: 2, colors: ['U'], rarity: 'uncommon', released: '2025-05-01', setName: 'BBB Masters' , legal: { modern: 'not_legal', vintage: 'restricted' } }),
   // Nur digital – darf nie erscheinen
   raw({ n: 20, name: 'Digital Thing', set: 'bbb', cn: 99, games: ['arena'], released: '2025-05-01' }),
   // Token-Set
@@ -801,7 +805,7 @@ for (const [name, factory] of [
 }
 
 test('Speicher: alle Stores sind definiert und Memory meldet unbekannte Stores', async () => {
-  assert.deepEqual(Object.keys(STORES).sort(), ['cards', 'collection', 'decks', 'identities', 'meta', 'packs', 'setStatus', 'sets']);
+  assert.deepEqual(Object.keys(STORES).sort(), ['cards', 'collection', 'decks', 'meta', 'oracle', 'packs', 'setStatus', 'sets']);
   await assert.rejects(new MemoryAdapter().get('gibtsnicht', 1), /Unbekannter Store/);
   await assert.rejects(IndexedDbAdapter.open(null), /nicht verfügbar/);
 });
@@ -1759,8 +1763,8 @@ describe('Oberfläche 1.1', () => {
     assert.ok(root.querySelector('.tile[aria-label^="Counterspell"]'), 'Sprache sofort umgestellt');
     dom.window.location.hash = '#/settings';
     await wait(60);
-    const de = root.querySelector('input[name=cardLanguage][value=de]');
-    de.checked = true; de.dispatchEvent(new Event('change'));
+    assert.equal(root.querySelector('input[name=cardLanguage]'), null, 'keine Sprachwahl mehr – immer Deutsch');
+    await repo.updateSettings({ cardLanguage: 'de' });
     const sets = root.querySelector('input[name=startMode][value=sets]');
     sets.checked = true; sets.dispatchEvent(new Event('change'));
     await wait(20);
@@ -2154,7 +2158,7 @@ describe('Repository 2.0', () => {
     await repo.getSetPrints('aaa');
     const list = await repo.refreshBanlists({ formats: ['modern', 'vintage', 'standard'] });
     assert.deepEqual(list.formats.modern.banned, [uuid(1001)]);
-    assert.deepEqual(list.formats.vintage.restricted, [uuid(1004)]);
+    assert.deepEqual(list.formats.vintage.restricted.sort(), [uuid(1004), uuid(1013)]);
     assert.deepEqual(list.formats.standard.banned, []);
     const lookup = await repo.cardLookup();
     assert.equal(formats.effectiveLegality(lookup.get(slim(1).identity), 'modern', await repo.getBanlist()), 'banned');
@@ -2238,18 +2242,20 @@ describe('Repository 2.0', () => {
   });
 });
 
-test('IndexedDB: Upgrade von Version 1 auf 2 behält Daten und legt Decks an', async () => {
+test('IndexedDB: Upgrade von Version 1 auf 3 behält Sammlung, legt Decks/Oracle an, verwirft alten Karten-Cache', async () => {
   const name = 'upgrade-' + Math.random();
   await new Promise((resolve, reject) => {
     const r = indexedDB.open(name, 1);
     r.onupgradeneeded = () => {
       const db = r.result;
       for (const s of ['meta', 'sets', 'cards', 'setStatus', 'identities', 'collection', 'packs']) {
-        const def = STORES[s];
+        const def = STORES[s] || { keyPath: 'identity' };
         const st = db.createObjectStore(s, { keyPath: def.keyPath, autoIncrement: !!def.autoIncrement });
         for (const [i, p] of Object.entries(def.indexes || {})) st.createIndex(i, p);
       }
       r.transaction.objectStore('collection').put({ id: uuid(1), identity: 'id-1', counts: { nonfoil: 2, foil: 0, etched: 0 } });
+      r.transaction.objectStore('cards').put({ id: uuid(2), set: 'aaa', identity: 'id-2', name: 'alt und groß' });
+      r.transaction.objectStore('identities').put({ identity: 'id-2' });
     };
     r.onsuccess = () => { r.result.close(); resolve(); };
     r.onerror = () => reject(r.error);
@@ -2258,6 +2264,9 @@ test('IndexedDB: Upgrade von Version 1 auf 2 behält Daten und legt Decks an', a
   assert.equal((await db.get('collection', uuid(1))).counts.nonfoil, 2, 'Sammlung bleibt erhalten');
   await db.put('decks', { id: 'd-x123456', name: 'x', cards: [] });
   assert.equal(await db.count('decks'), 1);
+  assert.equal(await db.count('cards'), 0, 'alter, großer Karten-Cache verworfen');
+  assert.equal(db.db.objectStoreNames.contains('identities'), false);
+  assert.equal(db.db.objectStoreNames.contains('oracle'), true);
   assert.equal(db.db.version, config.DB_VERSION);
 });
 
@@ -2438,16 +2447,16 @@ describe('Oberfläche 2.0', () => {
       await wait(20);
       assert.equal(document.querySelector('.panel-dialog textarea').value, '4 Lightning Bolt\n\nSideboard\n1 Lightning Bolt\n');
       btn(document.querySelector('.panel-dialog'), 'Schließen').click();
-      // Format wechseln: Pauper → Blitzschlag (uncommon) nicht erlaubt
+      // Format wechseln: Commander → Regeln ändern sich sofort
       const fmt = root().querySelector('.deck-head select');
-      fmt.value = 'pauper'; fmt.dispatchEvent(new Event('change'));
+      fmt.value = 'commander'; fmt.dispatchEvent(new Event('change'));
       await wait(60);
-      assert.match(root().querySelector('.deck-problems').textContent, /in Pauper nicht erlaubt/);
+      assert.match(root().querySelector('.deck-problems').textContent, /Commander braucht einen Commander/);
     });
 
     test('Decks: Import aus Text (deutsche und englische Namen)', async () => {
       await go('#/decks');
-      assert.match(root().querySelector('.deck-row').textContent, /Pauper/);
+      assert.match(root().querySelector('.deck-row').textContent, /Commander/);
       btn(root(), 'Aus Text importieren').click();
       await wait(40);
       const dlg = document.querySelector('.panel-dialog');
@@ -2487,6 +2496,285 @@ describe('Oberfläche 2.0', () => {
       await wait(20);
       assert.match(root().querySelector('.turn-info').textContent, /Zug 1/);
     });
+  });
+});
+
+// ============================================================================================
+// 3.0: Kompaktes Format (nur Deutsch), Kartenpaket, Builder
+// ============================================================================================
+describe('Kompaktes Format (Codec)', () => {
+  test('Bild-Links werden verkürzt und exakt wiederhergestellt; fremde Formate geprüft', () => {
+    const id = 'abcdef01-2345-6789-abcd-ef0123456789';
+    const img = { s: `https://cards.scryfall.io/small/front/a/b/${id}.jpg?1700000000`, n: `https://cards.scryfall.io/normal/front/a/b/${id}.jpg?1700000000` };
+    assert.equal(codec.encodeImage(img, id), 'f1700000000');
+    assert.deepEqual(codec.decodeImage('f1700000000', id), img);
+    const other = codec.encodeImage(img, uuid(1));
+    assert.equal(other, `f1700000000:${id}`);
+    assert.deepEqual(codec.decodeImage(other, uuid(1)), img);
+    const back = codec.decodeImage('b5:' + id, null);
+    assert.match(back.n, /\/normal\/back\/a\/b\//);
+    const odd = { s: 'https://cards.scryfall.io/x/y.jpg', n: 'https://cards.scryfall.io/x/z.jpg' };
+    assert.deepEqual(codec.encodeImage(odd, id), odd);
+    assert.equal(codec.decodeImage({ s: 'https://evil.example/x.jpg' }, id), null);
+    assert.equal(codec.decodeImage('f123:../../x', id), null);
+    assert.equal(codec.decodeImage('zzz', id), null);
+    assert.equal(codec.encodeImage(null, id), null);
+  });
+
+  test('Legalitäten kompakt inkl. unbekannter neuer Formate, ohne digitale', () => {
+    const leg = { standard: 'legal', modern: 'banned', vintage: 'restricted', pauper: 'not_legal', newformat: 'legal', alchemy: 'legal', historic: 'banned' };
+    const enc = codec.encodeLegalities(leg);
+    assert.deepEqual(enc, ['LNBNRNNNNNNNN', { newformat: 'L' }]);
+    const dec = codec.decodeLegalities(enc);
+    assert.equal(dec.modern, 'banned');
+    assert.equal(dec.vintage, 'restricted');
+    assert.equal(dec.newformat, 'legal');
+    assert.equal(dec.alchemy, undefined);
+    assert.equal(codec.decodeLegalities('LX')['pioneer'], undefined, 'ungültige Zeichen ignoriert');
+  });
+
+  test('Deckregeln aus englischem Text vorberechnet (beliebig viele, bis zu sieben, Commander)', () => {
+    assert.equal(codec.deckLimitFromText('A deck can have any number of cards named Rats.'), 0);
+    assert.equal(codec.deckLimitFromText('A deck can have up to seven cards named Seven Dwarves.'), 7);
+    assert.equal(codec.deckLimitFromText('Flying'), null);
+    const o = codec.decodeOracle(codec.encodeOracle({ identity: 'id-00000000000001', name: 'Rats', typeLine: 'Creature', oracleText: 'A deck can have any number of cards named Rats.', legalities: {} }));
+    assert.equal(formats.copyLimit({ ...o, standard: null }, 'modern', 'legal'), null, 'Flag wirkt ohne englischen Text');
+    const t = codec.decodeOracle(codec.encodeOracle({ identity: 'id-00000000000002', name: 'T', typeLine: 'Legendary Planeswalker', oracleText: 'T can be your commander.', legalities: {}, de: { name: 'T', text: 'T kann dein Commander sein.' } }));
+    assert.equal(t.enText, '', 'englischer Text entfällt bei deutscher Version');
+    assert.equal(formats.canBeCommander(t), true);
+  });
+
+  test('Druck + Oracle: verlustfrei für die App, nur Deutsch gespeichert, deutlich kleiner', () => {
+    for (const p of [...setPrints('aaa'), ...setPrints('bbb')]) {
+      const o = codec.decodeOracle(codec.encodeOracle(p));
+      const back = codec.decodePrint(codec.encodePrint(p), o, { name: p.setName, released: p.released });
+      for (const k of ['id', 'identity', 'name', 'set', 'cn', 'rarity', 'finishes', 'frameEffects', 'borderColor', 'fullArt', 'promo', 'promoTypes', 'isStandard', 'typeLine', 'cmc', 'manaCost', 'colors', 'keywords', 'power', 'toughness', 'producedMana', 'prices', 'artist']) {
+        assert.deepEqual(back[k], p[k], `${p.name} ${k}`);
+      }
+      assert.deepEqual(variants.variantTags(back), variants.variantTags(p));
+      assert.equal(variants.printScore(back), variants.printScore(p));
+      assert.equal(back.legalities.standard, p.legalities.standard);
+      if (p.de) {
+        assert.equal(back.de.name, p.de.name);
+        assert.equal(back.oracleText, '', 'kein englischer Regeltext, wenn Deutsch vorhanden');
+        if (p.de.img) assert.deepEqual(back.de.img, p.de.img);
+        if (p.de.img) assert.equal(codec.encodePrint(p).i, undefined, 'kein englisches Bild gespeichert');
+      } else {
+        assert.equal(back.oracleText, p.oracleText, 'Englisch als Ersatz');
+        assert.deepEqual(back.img, p.img);
+      }
+    }
+    const all = [...setPrints('aaa'), ...setPrints('bbb')];
+    const before = JSON.stringify(all).length;
+    const after = JSON.stringify(all.map(codec.encodePrint)).length + JSON.stringify(buildGroups(all, 'global').map((g) => codec.encodeOracle(g.standard))).length;
+    assert.ok(after < before / 2, `kompakt ${after} vs. vorher ${before}`); // echte Sets: ca. 7× kleiner (gemessen an Foundations)
+  });
+
+  test('decodePrint/decodeOracle verwerfen manipulierte Daten', () => {
+    const p = setPrints('aaa')[0];
+    const o = codec.decodeOracle(codec.encodeOracle(p));
+    const r = codec.encodePrint(p);
+    assert.equal(codec.decodePrint({ ...r, id: 'x' }, o), null);
+    assert.equal(codec.decodePrint({ ...r, set: '../' }, o), null);
+    assert.equal(codec.decodePrint({ ...r, identity: 'id-ffffffffffffff' }, o), null, 'Oracle passt nicht');
+    assert.equal(codec.decodePrint(r, null), null);
+    const evil = codec.decodePrint({ ...r, fe: ['<script>'], bc: 'x"y', p: [-1, 'a', 1e9], a: 'x'.repeat(500) }, o);
+    assert.deepEqual(evil.frameEffects, []);
+    assert.equal(evil.borderColor, 'black');
+    assert.deepEqual([evil.prices.eur, evil.prices.eurFoil, evil.prices.eurEtched], [null, null, null]);
+    assert.equal(evil.artist.length, 120);
+    assert.equal(codec.decodeOracle({ identity: 'kaputt' }), null);
+    const od = codec.decodeOracle({ identity: 'id-00000000000001', n: 'X', co: 'WQ', k: ['a', 5], sets: ['aaa', 'BAD'], rel: 'gestern', cmc: -1 });
+    assert.deepEqual([od.colors, od.keywords, od.sets, od.rel], [[], ['a'], ['aaa'], '']);
+  });
+});
+
+describe('Kartenpaket: Builder', () => {
+  test('streamJsonArray: Objekte über Stückgrenzen, Klammern und Escapes in Texten', async () => {
+    const objs = [{ a: 'x { y } [z]', b: [1, { c: '"}' }] }, { d: 'back\\slash"quote' }, { e: [] }];
+    const text = JSON.stringify(objs, null, 1);
+    for (const size of [1, 3, 7, 1000]) {
+      const chunks = [];
+      for (let i = 0; i < text.length; i += size) chunks.push(text.slice(i, i + size));
+      const out = [];
+      for await (const o of streamJsonArray(chunks)) out.push(JSON.parse(o));
+      assert.deepEqual(out, objs, `Stückgröße ${size}`);
+    }
+  });
+
+  test('buildPackage + writePackage: deutsche Daten, Sets, Oracle, Manifest mit Prüfsummen', async () => {
+    const { mkdtempSync, readFileSync, readdirSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const pkg = await buildPackage([...RAW_CARDS, ...RAW_DE, { object: 'card', lang: 'fr', set: 'aaa' }], RAW_SETS);
+    assert.equal(pkg.stats.prints, 12, 'nur Papier, nur Englisch als Basis');
+    assert.equal(pkg.stats.german, 5);
+    assert.deepEqual(pkg.setFiles.map((f) => f.set.code), ['aaa', 'bbb', 'tok']);
+    const bolt = pkg.oracle.find((o) => o.identity === slim(1).identity);
+    assert.equal(bolt.dn, 'Blitzschlag');
+    assert.equal(bolt.x, undefined, 'kein englischer Text bei deutscher Version');
+    assert.deepEqual(bolt.sets, ['aaa', 'bbb']);
+    assert.equal(bolt.sp.set, 'aaa', 'Übersicht zeigt Druck mit deutscher Version');
+    const charm = pkg.oracle.find((o) => o.n === 'Boros Charm');
+    assert.equal(charm.x, 'Choose one —', 'Englisch als Ersatz');
+    const dir = mkdtempSync(join(tmpdir(), 'pkg-'));
+    const m = writePackage(dir, pkg, '2026-12-01T00:00:00.000Z');
+    assert.deepEqual(readdirSync(join(dir, 'sets')).sort(), ['aaa.json', 'bbb.json', 'tok.json']);
+    const manifest = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
+    assert.equal(manifest.format, 1);
+    assert.match(manifest.oracle.hash, /^[0-9a-f]{16}$/);
+    assert.equal(manifest.sets.find((x) => x.code === 'aaa').prints, 7);
+    assert.deepEqual(m.sets.map((x) => x.hash), manifest.sets.map((x) => x.hash));
+    const again = writePackage(dir, await buildPackage([...RAW_CARDS, ...RAW_DE], RAW_SETS), 'x');
+    assert.deepEqual(again.sets.map((x) => x.hash), m.sets.map((x) => x.hash), 'gleiche Daten = gleiche Prüfsummen');
+  });
+});
+
+/** Baut ein Testpaket und liefert eine fetch-Funktion, die es wie GitHub Pages ausliefert. */
+async function packageFixture({ cards = [...RAW_CARDS, ...RAW_DE], generatedAt = '2026-12-01T00:00:00.000Z' } = {}) {
+  const files = new Map();
+  const pkg = await buildPackage(cards, RAW_SETS);
+  const { mkdtempSync, readFileSync, readdirSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'pkgfx-'));
+  writePackage(dir, pkg, generatedAt);
+  files.set('manifest.json', readFileSync(join(dir, 'manifest.json'), 'utf8'));
+  files.set('oracle.json', readFileSync(join(dir, 'oracle.json'), 'utf8'));
+  for (const f of readdirSync(join(dir, 'sets'))) files.set('sets/' + f, readFileSync(join(dir, 'sets', f), 'utf8'));
+  const calls = [];
+  const fetchImpl = async (url) => {
+    calls.push(url);
+    const path = url.replace(/^\.\/data\//, '').replace(/\?.*$/, '');
+    const body = files.get(path);
+    return body ? new Response(body, { status: 200, headers: { 'content-type': 'application/json' } }) : new Response('nf', { status: 404 });
+  };
+  return { files, calls, client: createPackageClient({ fetchImpl }) };
+}
+
+async function makePkgRepo(fx) {
+  const { api, calls: apiCalls } = fakeApi();
+  let t = Date.parse('2026-12-01T10:00:00Z');
+  const repo = await new Repository({ storage: new MemoryAdapter(), api, pkg: fx.client, now: () => t }).init();
+  return { repo, apiCalls, tick: (ms) => { t += ms; } };
+}
+
+describe('Kartenpaket: App', () => {
+  test('Paket-Client: Manifest, Oracle, Sets; prüft Pfade, Formate und Antworten', async () => {
+    const fx = await packageFixture();
+    const m = await fx.client.manifest();
+    assert.equal(m.sets.length, 3);
+    assert.ok(m.totalBytes > 1000);
+    assert.ok((await fx.client.oracle(m.oracle.hash)).length > 5);
+    assert.ok(fx.calls.some((u) => u.includes('oracle.json?h=')), 'Cache-Busting über Prüfsumme');
+    assert.equal((await fx.client.set(m.sets[0])).length, 7);
+    await assert.rejects(fx.client.set({ ...m.sets[0], code: 'bbb' }), PackageError);
+    assert.throws(() => createPackageClient({ base: 'https://evil.example/' }), PackageError);
+    const none = createPackageClient({ fetchImpl: async () => new Response('', { status: 404 }) });
+    assert.equal(await none.manifest(), null);
+    const wrong = createPackageClient({ fetchImpl: async () => new Response('{"format":99}', { headers: { 'content-type': 'application/json' } }) });
+    await assert.rejects(wrong.manifest(), /unbekanntes Format/);
+    const html = createPackageClient({ fetchImpl: async () => new Response('<html>', { headers: { 'content-type': 'text/html' } }) });
+    await assert.rejects(html.manifest(), /Dateityp/);
+    const evilSets = createPackageClient({ fetchImpl: async () => new Response(JSON.stringify({ format: 1, oracle: { hash: 'abcdef0123456789' }, sets: [{ code: 'aaa', hash: 'abcdef0123456789', file: '../../x.json' }, { code: 'A B', hash: 'x', file: 'sets/x.json' }] }), { headers: { 'content-type': 'application/json' } }) });
+    assert.equal((await evilSets.manifest()).sets.length, 0, 'unsichere Einträge verworfen');
+    const offline = createPackageClient({ fetchImpl: async () => { throw new TypeError('offline'); } });
+    await assert.rejects(offline.manifest(), /Netzwerkfehler/);
+  });
+
+  test('installPackage: alle Karten ohne Scryfall-Abfragen, Bannlisten abgeleitet, nur Deutsch gespeichert', async () => {
+    const fx = await packageFixture();
+    const { repo, apiCalls } = await makePkgRepo(fx);
+    const progress = [];
+    const r = await repo.installPackage({ onProgress: (p) => progress.push(p.text) });
+    assert.equal(r.available, true);
+    assert.equal(r.sets, 2, 'Token-Set ist ausgeblendet und wird nicht geladen');
+    assert.equal(apiCalls.length, 0, 'keine einzige Scryfall-Abfrage');
+    assert.ok(repo.isSetLoaded('aaa') && repo.isSetLoaded('bbb') && !repo.isSetLoaded('tok'));
+    assert.deepEqual(repo.sets.map((s) => s.code).sort(), ['aaa', 'bbb', 'tok']);
+    assert.ok(progress.some((t) => /Sets: 2 von 2/.test(t)));
+    const aaa = await repo.getSetPrints('aaa');
+    assert.equal(aaa.find((p) => p.cn === '1').de.name, 'Blitzschlag');
+    const stored = await repo.storage.get('cards', uuid(1));
+    assert.equal(stored.i, undefined, 'englisches Bild nicht gespeichert');
+    assert.ok(stored.di, 'deutsches Bild gespeichert');
+    const bl = await repo.getBanlist();
+    assert.equal(bl.source, 'package');
+    assert.equal(bl.formats.vintage.restricted.length, 1, 'eine Karte (gleicher Text = gleiche Karte)');
+    assert.ok([uuid(1004), uuid(1013)].includes(bl.formats.vintage.restricted[0]));
+    assert.equal((await repo.getAllSummaries()).length, 7);
+    assert.equal((await repo.packageInfo()).generatedAt, '2026-12-01T00:00:00.000Z');
+    // Token-Set bei Bedarf aus dem Paket, nicht von Scryfall
+    const tok = await repo.getSetPrints('tok');
+    assert.equal(tok.length, 1);
+    assert.equal(apiCalls.length, 0);
+  });
+
+  test('Wöchentliches Update über das Paket lädt nur geänderte Sets', async () => {
+    const fx = await packageFixture();
+    const { repo, tick } = await makePkgRepo(fx);
+    await repo.installPackage();
+    const callsBefore = fx.calls.length;
+    tick(WEEK_MS + 1);
+    // Neue Woche: nur BBB hat sich geändert (Preis)
+    const changed = RAW_CARDS.map((c) => (c.id === uuid(10) ? { ...c, prices: { ...c.prices, eur: '9.99' } } : c));
+    const fx2 = await packageFixture({ cards: [...changed, ...RAW_DE], generatedAt: '2026-12-08T00:00:00.000Z' });
+    repo.pkg = fx2.client;
+    const r = await repo.runWeeklyUpdate();
+    assert.equal(r.package, true);
+    assert.equal(r.refreshed, 1, 'nur das geänderte Set');
+    assert.ok(fx2.calls.some((u) => u.includes('sets/bbb.json')));
+    assert.ok(!fx2.calls.some((u) => u.includes('sets/aaa.json')), 'AAA unverändert – nicht neu geladen');
+    assert.equal((await repo.getSetPrints('bbb')).find((p) => p.cn === '10').prices.eur, 9.99);
+    assert.equal((await repo.packageInfo()).generatedAt, '2026-12-08T00:00:00.000Z');
+    assert.equal(await repo.updateDue(), false);
+    assert.ok(callsBefore > 0);
+  });
+
+  test('Ohne Paket (z. B. bevor der GitHub-Job lief) funktioniert alles weiter über Scryfall', async () => {
+    const none = { client: createPackageClient({ fetchImpl: async () => new Response('', { status: 404 }) }) };
+    const { repo, apiCalls } = await makePkgRepo(none);
+    assert.equal((await repo.installPackage()).available, false);
+    await repo.refreshSets();
+    const prints = await repo.getSetPrints('aaa');
+    assert.equal(prints.length, 7);
+    assert.ok(apiCalls.length > 0);
+    const res = await repo.downloadAllSets();
+    assert.equal(res.package, undefined);
+  });
+
+  test('banlistFromOracle leitet Bann- und Einschränkungslisten ab', () => {
+    const recs = [
+      codec.encodeOracle({ identity: 'id-00000000000001', oracleId: uuid(1), name: 'A', legalities: { modern: 'banned', vintage: 'restricted' } }),
+      codec.encodeOracle({ identity: 'id-00000000000002', oracleId: uuid(2), name: 'B', legalities: { modern: 'legal' } }),
+      { identity: 'kaputt' },
+    ];
+    const bl = banlistFromOracle(recs, 5);
+    assert.deepEqual(bl.formats.modern.banned, [uuid(1)]);
+    assert.deepEqual(bl.formats.vintage.restricted, [uuid(1)]);
+    assert.equal(bl.fetchedAt, 5);
+  });
+
+  test('Erster Start: im WLAN automatisch laden, im Mobilfunk erst fragen', async () => {
+    const dom = new JSDOM('<!DOCTYPE html><body></body>', { url: 'https://localhost/#/sets' });
+    for (const k of ['window', 'document', 'Node', 'HTMLElement', 'Event']) globalThis[k] = k === 'window' ? dom.window : dom.window[k];
+    const loader = await import('../src/ui/components/packageLoader.js');
+    const fx = await packageFixture();
+    const mk = async () => { const { repo } = await makePkgRepo(fx); const toasts = []; return { repo, toasts, ctx: { repo, toast: (m) => toasts.push(m), navigate() {}, confirm: async () => false } }; };
+    const a = await mk();
+    assert.equal(await loader.maybeAutoInstall(a.ctx, { connection: { type: 'cellular' } }), 'postponed');
+    assert.equal(await a.repo.packageInfo(), null);
+    const b = await mk();
+    assert.equal(await loader.maybeAutoInstall(b.ctx, { connection: { type: 'wifi' } }), 'started');
+    assert.ok(document.querySelector('.pkg-banner'), 'Fortschrittsleiste sichtbar');
+    await loader.startPackageDownload(b.ctx);
+    assert.equal(document.querySelector('.pkg-banner'), null);
+    assert.ok(b.repo.isSetLoaded('aaa'));
+    assert.match(b.toasts.at(-1), /Alle Karten sind da/);
+    assert.equal(await loader.maybeAutoInstall(b.ctx, {}), 'installed');
+    const none = { repo: { packageInfo: async () => null, packageManifest: async () => null } };
+    assert.equal(await loader.maybeAutoInstall(none, {}), 'unavailable');
+    assert.ok(loader.downloadEstimateMB({ totalBytes: 40 * 1048576 }) === 10);
   });
 });
 

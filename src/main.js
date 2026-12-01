@@ -3,6 +3,8 @@ import { isFramed } from './core/security.js';
 import { openStorage } from './data/storage.js';
 import { createScryfallClient } from './data/scryfall.js';
 import { Repository } from './data/repository.js';
+import { createPackageClient } from './data/package.js';
+import { maybeAutoInstall } from './ui/components/packageLoader.js';
 import { createApp } from './ui/app.js';
 import { toast } from './ui/components/overlay.js';
 import { createInstaller } from './ui/install.js';
@@ -20,12 +22,15 @@ async function boot() {
   }
 
   const { adapter, persistent } = await openStorage();
-  const repo = await new Repository({ storage: adapter, api: createScryfallClient() }).init();
-  createApp({ root, repo, installer });
+  const repo = await new Repository({ storage: adapter, api: createScryfallClient(), pkg: createPackageClient() }).init();
+  const app = createApp({ root, repo, installer });
 
   // Wöchentliches Update im Hintergrund (Sets, Bannlisten, Legalitäten, Bilder), wenn online.
-  setTimeout(() => {
+  setTimeout(async () => {
     if (!navigator.onLine) return;
+    // Erster Start: alle Karten aus dem Kartenpaket laden (im WLAN automatisch, sonst mit Nachfrage).
+    const first = await maybeAutoInstall(app.ctx).catch(() => 'error');
+    if (first === 'started' || first === 'postponed') return;
     repo.runWeeklyUpdate().then((r) => {
       if (r && !r.skipped && (r.newSets.length || r.refreshed)) toast(`Wochen-Update: ${r.newSets.length} neue Sets, ${r.refreshed} Sets aktualisiert, Bannlisten geladen.`);
     }).catch((err) => console.warn('Wochen-Update fehlgeschlagen', err));

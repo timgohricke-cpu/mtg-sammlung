@@ -157,3 +157,12 @@ export function slimSet(raw) {
     icon: safeImageUrl(raw.icon_svg_uri),
   };
 }
+
+/** Prüft einen bereits schlanken Set-Eintrag (z. B. aus dem Datenpaket). */
+export function validSet(s) {
+  if (!s || typeof s !== 'object') return null;
+  return slimSet({
+    object: 'set', code: s.code, name: s.name, set_type: s.type, released_at: s.released, card_count: s.count,
+    printed_size: s.printedSize, parent_set_code: s.parent, icon_svg_uri: s.icon, digital: false,
+  });
+}

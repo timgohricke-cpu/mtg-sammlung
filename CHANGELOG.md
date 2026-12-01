@@ -1,5 +1,14 @@
 # Änderungen
 
+## 3.0.0 – 2026-12-01
+- **Alle Karten beim ersten Start:** Ein GitHub-Job baut jede Woche ein fertiges Kartenpaket aus den Scryfall-Massendaten (alle Papier-Sets). Die App lädt es beim ersten Start automatisch im WLAN (im Mobilfunknetz nach Rückfrage) – ein Download von ca. 10–15 MB statt tausender Einzelabfragen.
+- **Viel kleiner:** kompaktes Speicherformat – Karteninfos einmal pro Karte, verkürzte Bild-Links, nur deutsche Texte und Bilder (Englisch nur, wenn es keine deutsche Version gibt). Gemessen an Foundations etwa 7-mal kleiner als vorher.
+- **Wöchentliches Update** über das Paket: nur geänderte Sets werden geladen; Bannlisten ergeben sich direkt aus den Legalitäten.
+- Ohne Paket (z. B. bevor der GitHub-Job das erste Mal lief) funktioniert alles wie bisher über Scryfall.
+- Sprachwahl entfernt – die App ist immer auf Deutsch.
+- Datenbank-Version 3: alter, großer Karten-Cache wird einmalig verworfen (Sammlung, Decks und Einstellungen bleiben erhalten).
+- 171 Tests
+
 ## 2.0.1 – 2026-12-01
 - Update-Hinweis erscheint auch, wenn die neue Version schon im Hintergrund bereitliegt; die installierte App sucht alle 6 Stunden nach Updates
 

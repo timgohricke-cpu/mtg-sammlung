@@ -65,6 +65,10 @@ export function copyLimit(card, format, legality) {
   const text = card.oracleText || (card.standard && card.standard.oracleText) || '';
   const type = card.typeLine || '';
   if (/\bBasic\b/.test(type) && /\bLand\b/.test(type)) return null;
+  // Vorberechnet aus dem englischen Regeltext (kompakte Daten): 0 = beliebig viele, Zahl = Höchstzahl
+  const dl = card.deckLimit ?? (card.standard && card.standard.deckLimit);
+  if (dl === 0) return null;
+  if (typeof dl === 'number' && dl > 0) return dl;
   if (/A deck can have any number of cards named/i.test(text)) return null;
   const upTo = /A deck can have up to (\w+) cards named/i.exec(text);
   if (upTo) {
@@ -79,9 +83,10 @@ export function copyLimit(card, format, legality) {
 export function canBeCommander(card, format = 'commander') {
   const type = card.typeLine || '';
   const text = card.oracleText || (card.standard && card.standard.oracleText) || '';
+  const flag = card.canCommander || (card.standard && card.standard.canCommander) || /can be your commander/i.test(text);
   if (format === 'oathbreaker') return /\bPlaneswalker\b/.test(type);
-  if (format === 'paupercommander') return /\bCreature\b/.test(type) && (card.rarity === 'uncommon' || /can be your commander/i.test(text));
-  return (/\bLegendary\b/.test(type) && /\bCreature\b/.test(type)) || /can be your commander/i.test(text);
+  if (format === 'paupercommander') return /\bCreature\b/.test(type) && (card.rarity === 'uncommon' || flag);
+  return (/\bLegendary\b/.test(type) && /\bCreature\b/.test(type)) || flag;
 }
 
 const BASIC_RE = /\bBasic\b.*\bLand\b|\bLand\b.*\bBasic\b/;
