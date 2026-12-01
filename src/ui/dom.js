@@ -65,6 +65,13 @@ export function clear(el) {
   return el;
 }
 
+/** Sichere CSS-url(...) für erlaubte Bild-URLs (für Hintergrundbilder per CSS-Variable), sonst null. */
+export function cssUrl(src) {
+  const safe = safeSrc(src);
+  if (!safe || /["'()\\\s<>]/.test(safe)) return null;
+  return `url("${safe}")`;
+}
+
 /** Leert ein Element und füllt es neu (null/false-Kinder werden ignoriert). */
 export function fill(el, ...children) {
   return append(clear(el), children);

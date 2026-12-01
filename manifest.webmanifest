@@ -1,17 +1,27 @@
 {
+  "id": "./",
   "name": "MTG Sammlung",
   "short_name": "MTG Sammlung",
-  "description": "Magic: The Gathering Sammlung – Sets, Varianten und Fortschritt.",
+  "description": "Magic: The Gathering Sammlung – Sets, Varianten, Decks und Testspiele.",
   "lang": "de",
+  "dir": "ltr",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#141022",
-  "theme_color": "#1b1530",
+  "background_color": "#1a1222",
+  "theme_color": "#1a1222",
+  "categories": ["games", "entertainment", "utilities"],
+  "prefer_related_applications": false,
   "icons": [
-    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
-    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ],
+  "shortcuts": [
+    { "name": "Sets", "url": "./#/sets", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Karten", "url": "./#/cards", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Decks", "url": "./#/decks", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
   ]
 }

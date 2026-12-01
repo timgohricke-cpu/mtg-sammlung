@@ -2,6 +2,7 @@
 import { EXPORT_SCHEMA_VERSION, LIMITS, DEFAULT_SETTINGS } from '../config.js';
 import { safeJsonParse, isUuid, isSetCode, clampInt, safeText, sha256Hex, safeImageUrl } from './security.js';
 import { FINISHES } from './variants.js';
+import { sanitizeDeck } from './decks.js';
 
 const APP_ID = 'mtg-sammlung';
 
@@ -20,10 +21,12 @@ export const MIGRATIONS = {
     }));
     return { ...doc, schema: 1, data: { entries, packs: [], settings: {} } };
   },
+  // v1 → v2 (App 2.0): Decks kommen hinzu.
+  1: (doc) => ({ ...doc, schema: 2, data: { ...(doc.data || {}), decks: [] } }),
 };
 
-export async function buildExport({ entries, packs, settings }, now = new Date()) {
-  const data = { entries, packs, settings };
+export async function buildExport({ entries, packs, settings, decks = [] }, now = new Date()) {
+  const data = { entries, packs, settings, decks };
   const checksum = await sha256Hex(JSON.stringify(data));
   return { app: APP_ID, schema: EXPORT_SCHEMA_VERSION, exportedAt: now.toISOString(), checksum, data };
 }
@@ -83,6 +86,7 @@ function validSettings(s) {
   if (s.dailyPackGoal !== undefined) out.dailyPackGoal = clampInt(s.dailyPackGoal, 1, 36);
   if (['de', 'en'].includes(s.cardLanguage)) out.cardLanguage = s.cardLanguage;
   if (['sets', 'cards'].includes(s.startMode)) out.startMode = s.startMode;
+  if (typeof s.autoUpdate === 'boolean') out.autoUpdate = s.autoUpdate;
   return out;
 }
 
@@ -99,7 +103,7 @@ export async function parseImport(text) {
   if (!Number.isInteger(doc.schema) || doc.schema < 0) return { ok: false, errors: ['Unbekannte Formatversion'] };
   if (doc.schema > EXPORT_SCHEMA_VERSION) return { ok: false, errors: ['Sicherung stammt aus einer neueren App-Version – bitte App aktualisieren'] };
 
-  if (doc.schema === EXPORT_SCHEMA_VERSION && typeof doc.checksum === 'string') {
+  if (doc.schema >= 1 && typeof doc.checksum === 'string') {
     const actual = await sha256Hex(JSON.stringify(doc.data));
     if (actual !== doc.checksum) return { ok: false, errors: ['Prüfsumme stimmt nicht – Datei beschädigt oder verändert'] };
   }
@@ -119,6 +123,7 @@ export async function parseImport(text) {
   }
   const packs = (Array.isArray(d.packs) ? d.packs : []).map(validPack).filter(Boolean);
   const settings = { ...DEFAULT_SETTINGS, ...validSettings(d.settings) };
+  const decks = (Array.isArray(d.decks) ? d.decks.slice(0, 500) : []).map(sanitizeDeck).filter(Boolean);
   if (skipped) errors.push(`${skipped} ungültige Einträge übersprungen`);
-  return { ok: true, data: { entries, packs, settings }, errors, skipped };
+  return { ok: true, data: { entries, packs, settings, decks }, errors, skipped };
 }

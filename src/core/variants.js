@@ -1,7 +1,7 @@
 // Varianten: Was ist der Standarddruck einer Karte in einem Set, welche Varianten gibt es,
 // und wie "selten/besonders" ist eine Variante? Reine Funktionen, keine Abhängigkeiten zum DOM.
 
-export const FINISH_LABEL = Object.freeze({ nonfoil: 'Normal', foil: 'Foil', etched: 'Etched Foil' });
+export const FINISH_LABEL = Object.freeze({ nonfoil: 'Normal', foil: 'Holo (Foil)', etched: 'Etched Foil' });
 export const FINISHES = Object.freeze(['nonfoil', 'foil', 'etched']);
 
 const SPECIAL_FOILS = new Set([

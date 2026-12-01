@@ -82,10 +82,10 @@ export function createScryfallClient({
     }
   }
 
-  function searchUrl(query) {
-    const params = new URLSearchParams({
-      q: query, unique: 'prints', order: 'set', include_extras: 'true', include_variations: 'true',
-    });
+  function searchUrl(query, unique = 'prints') {
+    const params = new URLSearchParams(unique === 'prints'
+      ? { q: query, unique: 'prints', order: 'set', include_extras: 'true', include_variations: 'true' }
+      : { q: query, unique: 'cards', order: 'name' });
     return `${API_BASE}/cards/search?${params}`;
   }
 
@@ -129,6 +129,31 @@ export function createScryfallClient({
         attachLocalized(prints, await fetchGerman(`e:${code} game:paper`, signal));
       }
       return annotateStandard(prints);
+    },
+
+    /**
+     * Aktuelle Bannliste eines Formats: Oracle-IDs der gebannten und eingeschränkten Karten.
+     * @returns {{ banned: string[], restricted: string[] }}
+     */
+    async fetchBanlist(format, { signal } = {}) {
+      if (!/^[a-z]{2,20}$/.test(format)) throw new ApiError('Ungültiges Format');
+      const collect = async (kind) => {
+        const ids = [];
+        await paginate(searchUrl(`${kind}:${format}`, 'cards'), (body) => {
+          for (const raw of body.data) if (raw && isUuid(raw.oracle_id)) ids.push(raw.oracle_id);
+        }, signal);
+        return [...new Set(ids)];
+      };
+      const banned = await collect('banned');
+      const restricted = format === 'vintage' ? await collect('restricted') : [];
+      return { banned, restricted };
+    },
+
+    /** Eine Karte über ihren exakten englischen Namen (für Testgegner-Bilder und Deck-Import). */
+    async fetchNamed(name, { signal } = {}) {
+      if (typeof name !== 'string' || name.length < 2 || name.length > 141 || !/^[\p{L}\p{N} ,.'!?&:/+-]+$/u.test(name)) return null;
+      const body = await getJson(`${API_BASE}/cards/named?${new URLSearchParams({ exact: name })}`, signal);
+      return body ? slimCard(body) : null;
     },
 
     /** Alle Papier-Drucke einer Oracle-ID über alle Sets (für "Auch in diesen Sets"). */

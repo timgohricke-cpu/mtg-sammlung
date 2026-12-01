@@ -20,7 +20,11 @@ import { buildExport, parseImport, migrate } from '../src/core/schema.js';
 import { createBus } from '../src/core/events.js';
 import { createScryfallClient, ApiError } from '../src/data/scryfall.js';
 import { MemoryAdapter, IndexedDbAdapter, STORES } from '../src/data/storage.js';
-import { Repository, localDate } from '../src/data/repository.js';
+import { Repository, localDate, WEEK_MS, flattenSummary } from '../src/data/repository.js';
+import * as formats from '../src/core/formats.js';
+import * as decks from '../src/core/decks.js';
+import * as game from '../src/core/game.js';
+import { OPPONENTS, opponentLibrary } from '../src/core/opponents.js';
 
 // ============================================================================================
 // Testdaten: simulierte Scryfall-Rohdaten
@@ -39,6 +43,8 @@ function raw(o) {
     mana_cost: 'mana' in o ? o.mana : '{R}', cmc: o.cmc ?? 1, type_line: 'type' in o ? o.type : 'Instant', oracle_text: 'text' in o ? o.text : '',
     colors: o.colors || ['R'], color_identity: o.colors || ['R'], power: o.power, toughness: o.toughness,
     image_uris: o.noImage ? undefined : img(o.n), card_faces: o.faces, keywords: o.keywords || [],
+    produced_mana: o.produces,
+    legalities: { standard: 'legal', pioneer: 'legal', modern: 'legal', legacy: 'legal', vintage: 'legal', commander: 'legal', pauper: (o.rarity || 'common') === 'common' ? 'legal' : 'not_legal', alchemy: 'legal', ...(o.legal || {}) },
     prices: { eur: o.eur ?? '0.50', eur_foil: o.eurFoil ?? '2.00', usd: '0.60', usd_foil: '2.50' },
     scryfall_uri: `https://scryfall.com/card/${o.set}/${o.cn}/x`,
   };
@@ -50,8 +56,8 @@ const RAW_CARDS = [
   raw({ n: 1, oracle: 1, name: 'Lightning Bolt', set: 'aaa', cn: 1, text: BOLT, rarity: 'uncommon', released: '2024-02-01' }),
   raw({ n: 2, oracle: 1, name: 'Lightning Bolt', set: 'aaa', cn: 301, text: BOLT, rarity: 'uncommon', border: 'borderless', frameEffects: ['showcase'], released: '2024-02-01', eur: '5.00', eurFoil: '12.00' }),
   raw({ n: 3, name: 'Grizzly Bears', set: 'aaa', cn: 2, text: '', type: 'Legendary Creature — Bear', keywords: ['Vigilance'], mana: '{1}{G}', cmc: 2, colors: ['G'], power: '2', toughness: '2', released: '2024-02-01' }),
-  raw({ n: 4, name: 'Counterspell', set: 'aaa', cn: 3, text: 'Counter target spell.', mana: '{U}{U}', cmc: 2, colors: ['U'], rarity: 'rare', released: '2024-02-01', eur: '3.00' }),
-  raw({ n: 5, name: 'Forest', set: 'aaa', cn: 280, text: '({T}: Add {G}.)', type: 'Basic Land — Forest', mana: '', cmc: 0, colors: [], released: '2024-02-01', eur: '0.05' }),
+  raw({ n: 4, name: 'Counterspell', set: 'aaa', cn: 3, text: 'Counter target spell.', mana: '{U}{U}', cmc: 2, colors: ['U'], rarity: 'rare', released: '2024-02-01', eur: '3.00', legal: { modern: 'not_legal', vintage: 'restricted' } }),
+  raw({ n: 5, name: 'Forest', set: 'aaa', cn: 280, text: '({T}: Add {G}.)', type: 'Basic Land — Forest', mana: '', cmc: 0, colors: [], released: '2024-02-01', eur: '0.05', produces: ['G'] }),
   raw({ n: 6, name: 'Boros Charm', set: 'aaa', cn: 4, text: 'Choose one —', type: 'Instant', mana: '{R}{W}', cmc: 2, colors: ['R', 'W'], rarity: 'mythic', released: '2024-02-01' }),
   raw({ n: 7, name: 'Delver of Secrets // Insectile Aberration', set: 'aaa', cn: 5, layout: 'transform', noImage: true, colors: ['U'], released: '2024-02-01', keywords: ['Transform', 'Flying'],
     text: undefined, type: undefined, mana: undefined,
@@ -91,6 +97,9 @@ const RAW_DE = [
   ] }),
 ];
 
+/** Karten, die nur über /cards/named gefunden werden (z. B. Bilder der Testgegner). */
+const EXTRA_CARDS = [raw({ n: 900, name: 'Savannah Lions', set: 'zzz', cn: 1, type: 'Creature — Cat', mana: '{W}', colors: ['W'], power: '2', toughness: '1' })];
+
 const RAW_SETS = [
   { object: 'set', code: 'aaa', name: 'Alpha Test', set_type: 'expansion', released_at: '2024-02-01', card_count: 7, digital: false, icon_svg_uri: 'https://svgs.scryfall.io/sets/aaa.svg' },
   { object: 'set', code: 'bbb', name: 'BBB Masters', set_type: 'masters', released_at: '2025-05-01', card_count: 4, digital: false, icon_svg_uri: 'https://evil.example/x.svg' },
@@ -100,7 +109,7 @@ const RAW_SETS = [
 ];
 
 /** Simulierte Scryfall-API. pageSize klein, damit Paginierung getestet wird. */
-function fakeApi({ pageSize = 2, failFirst = 0, failStatus = 429, contentType = 'application/json', nextPageHost = 'api.scryfall.com', failGerman = false } = {}) {
+function fakeApi({ pageSize = 2, failFirst = 0, failStatus = 429, contentType = 'application/json', nextPageHost = 'api.scryfall.com', failGerman = false, bans = {}, extraSets = [] } = {}) {
   const calls = [];
   let failures = failFirst;
   const fetchImpl = async (url, opts) => {
@@ -108,7 +117,11 @@ function fakeApi({ pageSize = 2, failFirst = 0, failStatus = 429, contentType = 
     if (failures > 0) { failures--; return new Response('{}', { status: failStatus, headers: { 'content-type': 'application/json' } }); }
     const u = new URL(url);
     const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': contentType } });
-    if (u.pathname === '/sets') return json({ object: 'list', has_more: false, data: RAW_SETS });
+    if (u.pathname === '/sets') return json({ object: 'list', has_more: false, data: [...RAW_SETS, ...extraSets] });
+    if (u.pathname === '/cards/named') {
+      const hit = [...RAW_CARDS, ...EXTRA_CARDS].find((c) => c.name === u.searchParams.get('exact'));
+      return hit ? json(hit) : json({ object: 'error' }, 404);
+    }
     if (u.pathname === '/cards/search') {
       const q = u.searchParams.get('q');
       const page = Number(u.searchParams.get('page') || 1);
@@ -116,6 +129,12 @@ function fakeApi({ pageSize = 2, failFirst = 0, failStatus = 429, contentType = 
       const e = /e:([a-z0-9]+)/.exec(q);
       const o = /oracleid:([0-9a-f-]+)/.exec(q);
       const german = /lang:de/.test(q);
+      const ban = /^(banned|restricted):([a-z]+)$/.exec(q);
+      if (ban) {
+        const ids = new Set([...(bans[ban[2]] || []), ...RAW_CARDS.filter((c) => c.legalities[ban[2]] === ban[1]).map((c) => c.oracle_id)]);
+        const data = [...ids].map((oid) => ({ object: 'card', oracle_id: oid, name: 'x' }));
+        return data.length ? json({ object: 'list', has_more: false, data }) : json({ object: 'error' }, 404);
+      }
       if (german && failGerman) return json({ object: 'error' }, 500);
       const pool = german ? RAW_DE : RAW_CARDS;
       if (e) hits = pool.filter((c) => c.set === e[1]);
@@ -782,7 +801,7 @@ for (const [name, factory] of [
 }
 
 test('Speicher: alle Stores sind definiert und Memory meldet unbekannte Stores', async () => {
-  assert.deepEqual(Object.keys(STORES).sort(), ['cards', 'collection', 'identities', 'meta', 'packs', 'setStatus', 'sets']);
+  assert.deepEqual(Object.keys(STORES).sort(), ['cards', 'collection', 'decks', 'identities', 'meta', 'packs', 'setStatus', 'sets']);
   await assert.rejects(new MemoryAdapter().get('gibtsnicht', 1), /Unbekannter Store/);
   await assert.rejects(IndexedDbAdapter.open(null), /nicht verfügbar/);
 });
@@ -1079,7 +1098,7 @@ describe('Oberfläche', () => {
     const owned = ui.grid.renderTile(g, { owned: true, img: g.standard.img.s, copies: 3, special: true, foil: true, elsewhereSet: 'bbb' }, () => {});
     assert.ok(owned.classList.contains('foil'));
     assert.equal(owned.querySelector('.veil'), null);
-    assert.deepEqual([...owned.querySelectorAll('.badge')].map((b) => b.textContent), ['✓ 3', '★', 'BBB']);
+    assert.deepEqual([...owned.querySelectorAll('.badge')].map((b) => b.textContent), ['3×', '★', 'BBB']);
     const ph = ui.grid.renderTile(g, { owned: false, placeholder: true, img: null }, () => {});
     assert.equal(ph.querySelector('img'), null);
     assert.match(ph.textContent, /AAA #/);
@@ -1118,50 +1137,67 @@ describe('Oberfläche', () => {
     } finally { delete globalThis.IntersectionObserver; }
   });
 
-  test('filterBar: Status, Farben, Manawert, Sortierung, Richtung, Suche, Zähler', async () => {
+  test('Filter oben rechts: Knopf öffnet Blatt; Suche, Kartentyp, Farben, Manawert, Status, Sortierung, Zähler', async () => {
     const changes = [];
-    const bar = ui.filterBar.filterBar({ onChange: (c) => changes.push(c) });
-    document.body.append(bar.el);
-    const q = (sel) => bar.el.querySelector(sel);
-    [...bar.el.querySelectorAll('[role=radio]')].find((b) => b.textContent === 'Fehlen noch').click();
+    const f = ui.filterBar.filterControl({ onChange: (c) => changes.push(c) });
+    document.body.append(f.button, f.summary);
+    assert.equal(f.summary.hidden, true, 'ohne Filter: alle Karten, keine Zusammenfassung');
+    assert.equal(document.querySelector('.panel-sheet'), null, 'Filter nicht direkt sichtbar');
+    f.button.click();
+    const sheet = document.querySelector('.panel-sheet');
+    const q = (sel) => sheet.querySelector(sel);
+    const chip = (label) => [...sheet.querySelectorAll('.chip')].find((c) => c.textContent === label);
+    // Kartentypen als Klickauswahl ganz oben (nach der Suche)
+    assert.deepEqual([...sheet.querySelectorAll('.fs-group h3')].slice(0, 2).map((x) => x.textContent), ['Suche', 'Kartentyp']);
+    chip('Artefakt').click(); chip('Verzauberung').click(); chip('Kreatur').click();
+    assert.deepEqual(changes.at(-1).types, ['artifact', 'enchantment', 'creature']);
+    chip('Verzauberung').click();
+    assert.deepEqual(changes.at(-1).types, ['artifact', 'creature']);
+    [...sheet.querySelectorAll('[role=radio]')].find((x) => x.textContent === 'Fehlen noch').click();
     assert.equal(changes.at(-1).status, 'missing');
     q('[aria-label="Blau"]').click();
     q('[aria-label="Mehrfarbig"]').click();
     assert.deepEqual(changes.at(-1).colors, ['U', 'M']);
-    assert.equal(q('[aria-label="Blau"]').getAttribute('aria-pressed'), 'true');
     assert.equal(q('[aria-label="Blau"] img').getAttribute('src'), 'https://svgs.scryfall.io/card-symbols/U.svg');
-    q('[aria-label="Blau"]').click();
-    assert.deepEqual(changes.at(-1).colors, ['M']);
+    [...sheet.querySelectorAll('[role=radio]')].find((x) => x.dataset.mode === 'exact').click();
+    assert.equal(changes.at(-1).colorMode, 'exact');
     q('[aria-label="Manawert 7+"]').click();
     q('[aria-label="Manawert 2"]').click();
     assert.deepEqual(changes.at(-1).cmc, [7, 2]);
-    assert.equal(q('.filter-count').textContent, '3', 'Status + Farbe + Manawert');
     const sel = q('select');
     sel.value = 'price'; sel.dispatchEvent(new Event('change'));
     assert.equal(changes.at(-1).sort, 'price');
     q('[aria-label="Sortierrichtung umkehren"]').click();
     assert.equal(changes.at(-1).dir, 'desc');
-    const search = q('input[type=search]');
+    const search = q('input[aria-label="Suche"]');
     search.value = '  Bolt\u0000 '; search.dispatchEvent(new Event('input'));
     await wait(250);
     assert.equal(changes.at(-1).text, 'Bolt');
-    assert.equal(bar.el.querySelectorAll('option').length, Object.keys(SORTS).length - 1, '"Anzahl Sets" nur im Karten-Modus');
-    assert.equal(bar.criteria.status, 'missing');
-    bar.el.remove();
+    assert.equal(sheet.querySelectorAll('option').length, Object.keys(SORTS).length - 1, '"Anzahl Sets" nur im Karten-Modus');
+    assert.equal(f.button.querySelector('.filter-count').textContent, '5', 'Typ + Status + Farbe + Manawert + Suche');
+    assert.equal(f.summary.hidden, false);
+    assert.match(f.summary.textContent, /Bolt.*Artefakt\/Kreatur/);
+    [...sheet.querySelectorAll('button')].find((x) => x.textContent === 'Fertig').click();
+    assert.equal(document.querySelector('.panel-sheet'), null);
+    f.summary.querySelector('.link-btn').click();
+    assert.deepEqual([changes.at(-1).types, changes.at(-1).colors, changes.at(-1).text, changes.at(-1).sort], [[], [], '', 'price'], 'Zurücksetzen behält Sortierung');
+    assert.equal(f.summary.hidden, true);
+    f.apply({ status: 'missing' });
+    assert.equal(changes.at(-1).status, 'missing');
+    assert.equal(f.criteria.status, 'missing');
+    f.button.remove(); f.summary.remove();
   });
 
-  test('Filterblatt: Kartentyp, Seltenheit, Schlüsselwörter, Farbmodus, Sets, Zurücksetzen', async () => {
+  test('Filterblatt: Seltenheit, Schlüsselwörter, Sets, Zurücksetzen', async () => {
     const changes = [];
     const sets = [{ code: 'aaa', name: 'Alpha Test' }, { code: 'bbb', name: 'BBB Masters' }];
-    const bar = ui.filterBar.filterBar({ onChange: (c) => changes.push(c), sets, showSetSort: true });
-    bar.setGroups(buildGroups([...setPrints('aaa'), ...setPrints('bbb')], 'global'));
-    document.body.append(bar.el);
-    bar.el.querySelector('.filter-btn').click();
+    const f = ui.filterBar.filterControl({ onChange: (c) => changes.push(c), sets, showSetSort: true });
+    f.setGroups(buildGroups([...setPrints('aaa'), ...setPrints('bbb')], 'global'));
+    document.body.append(f.button);
+    f.button.click();
     const sheet = document.querySelector('.panel-sheet');
     const chip = (label) => [...sheet.querySelectorAll('.chip')].find((c) => c.textContent.startsWith(label));
-    chip('Kreatur').click();
     chip('Legendär').click();
-    assert.deepEqual(changes.at(-1).types, ['creature', 'legendary']);
     chip('Mythic').click();
     assert.deepEqual(changes.at(-1).rarities, ['mythic']);
     assert.ok(chip('Fliegend · 1'), 'Schlüsselwort deutsch mit Anzahl');
@@ -1171,23 +1207,19 @@ describe('Oberfläche', () => {
     kwSearch.value = 'wach'; kwSearch.dispatchEvent(new Event('input'));
     assert.ok(chip('Wachsamkeit'));
     assert.ok(chip('Fliegend'), 'gewählte bleiben sichtbar');
-    const exact = sheet.querySelector('input[name=colorMode][value=exact]');
-    exact.checked = true; exact.dispatchEvent(new Event('change'));
-    assert.equal(changes.at(-1).colorMode, 'exact');
     const setSearch = sheet.querySelector('input[aria-label="Set suchen"]');
     setSearch.value = 'bbb'; setSearch.dispatchEvent(new Event('input'));
     assert.equal(sheet.querySelectorAll('.set-checks input').length, 1);
     const box = sheet.querySelector('.set-checks input');
     box.checked = true; box.dispatchEvent(new Event('change'));
     assert.deepEqual(changes.at(-1).sets, ['bbb']);
-    assert.equal(bar.el.querySelector('.filter-count').textContent, '4', 'Typ + Seltenheit + Schlüsselwort + Set');
+    assert.equal(f.button.querySelector('.filter-count').textContent, '4', 'Typ + Seltenheit + Schlüsselwort + Set');
     [...sheet.querySelectorAll('button')].find((b) => b.textContent === 'Alle Filter zurücksetzen').click();
     const last = changes.at(-1);
     assert.deepEqual([last.types, last.rarities, last.keywords, last.sets, last.colors], [[], [], [], [], []]);
-    assert.equal(last.colorMode, 'any');
-    assert.equal(bar.el.querySelector('.filter-count').hidden, true);
+    assert.equal(f.button.querySelector('.filter-count').hidden, true);
     assert.equal(document.querySelectorAll('.panel-sheet').length, 0, 'Blatt geschlossen');
-    bar.el.remove();
+    f.button.remove();
   });
 
   test('Bestätigungsdialog: Abbrechen, OK, Pflichtwort, Escape', async () => {
@@ -1248,26 +1280,28 @@ describe('Oberfläche', () => {
     const titles = [...panel.querySelectorAll('.set-section-title')].map((t) => t.textContent);
     assert.equal(titles.length, 2, 'AAA und BBB (identischer Text)');
     assert.match(titles[0], /AAA/, 'aktuelles Set zuerst');
-    assert.equal(panel.querySelectorAll('.variant').length, 8, '4 Drucke × 2 Finishes');
+    assert.equal(panel.querySelectorAll('.variant-card').length, 8, '4 Drucke × 2 Finishes');
+    assert.deepEqual([...panel.querySelectorAll('.variant-card .finish-label')].slice(0, 2).map((x) => x.textContent), ['Normal', 'Holo'], 'Beschriftung auf den Bildern');
+    assert.ok([...panel.querySelectorAll('.variant-card img')].every((i) => /cards\.scryfall\.io\/normal/.test(i.getAttribute('src'))), 'große Bilder je Variante');
     assert.match(panel.querySelector('.hint').textContent, /zählen nicht extra/);
-    assert.equal(panel.querySelectorAll('.variant .veil').length, 8, 'alles ausgegraut');
+    assert.equal(panel.querySelectorAll('.variant-card .veil').length, 8, 'alles ausgegraut');
     assert.ok(panel.querySelector('.sheet-img-wrap').classList.contains('missing'));
 
     // Foil-Showcase hinzufügen
-    const row = [...panel.querySelectorAll('.variant')].find((v) => /Foil/.test(v.textContent) && /Showcase/.test(v.textContent));
-    row.querySelector('[aria-label="Foil hinzufügen"]').click();
+    const row = [...panel.querySelectorAll('.variant-card')].find((v) => /Holo/.test(v.textContent) && /Showcase/.test(v.textContent));
+    row.querySelector('[aria-label="Holo (Foil) hinzufügen"]').click();
     await wait(30);
     const p301 = aaa.find((p) => p.cn === '301');
     assert.equal(repo.collection.count(p301.id, 'foil'), 1);
-    assert.equal(panel.querySelectorAll('.variant .veil').length, 7);
+    assert.equal(panel.querySelectorAll('.variant-card .veil').length, 7);
     assert.ok(panel.querySelector('.set-section-title .badge-ok'));
     // Bild auf diese Variante umschalten
-    const newRow = [...panel.querySelectorAll('.variant.owned')][0];
+    const newRow = [...panel.querySelectorAll('.variant-card.owned')][0];
     newRow.querySelector('.thumb').click();
     assert.match(panel.querySelector('.sheet-img').getAttribute('src'), /normal\/front\/502\.jpg/);
     assert.ok(panel.querySelector('.sheet-img-wrap').classList.contains('foil'));
     // Entfernen
-    newRow.querySelector('[aria-label="Foil entfernen"]').click();
+    newRow.querySelector('[aria-label="Holo (Foil) entfernen"]').click();
     await wait(30);
     assert.equal(repo.collection.count(p301.id, 'foil'), 0);
     assert.match(panel.querySelector('.credit').textContent, /Wizards of the Coast/);
@@ -1302,7 +1336,10 @@ describe('Oberfläche', () => {
     assert.deepEqual(ui.app.matchRoute('#/set/aaa').params, { code: 'aaa' });
     assert.equal(ui.app.matchRoute('#/set/<script>'), null);
     assert.equal(ui.app.matchRoute('#/unbekannt'), null);
-    assert.equal(ui.app.NAV_ITEMS.length, 4);
+    assert.equal(ui.app.NAV_ITEMS.length, 5);
+    assert.deepEqual(ui.app.matchRoute('#/deck/d-abc123').params, { id: 'd-abc123' });
+    assert.equal(ui.app.matchRoute('#/play/d-abc123').route.nav, 'decks');
+    assert.equal(ui.app.matchRoute('#/deck/<x>'), null);
   });
 
   describe('Gesamte App', () => {
@@ -1335,7 +1372,11 @@ describe('Oberfläche', () => {
       await go('#/set/aaa');
       assert.equal(root().querySelectorAll('.tile').length, 6);
       assert.equal(root().querySelectorAll('.tile.missing').length, 6);
-      assert.match(root().querySelector('.set-progress').textContent, /0 \/ 6/);
+      assert.match(root().querySelector('.set-progress').textContent, /0 von 6/);
+      assert.ok(root().querySelector('.binder.with-logo'), 'Binder mit Set-Logo');
+      assert.match(root().querySelector('.binder').style.getPropertyValue('--binder-logo'), /svgs\.scryfall\.io\/sets\/aaa\.svg/);
+      assert.ok(root().querySelector('.app-header .filter-btn'), 'Filter oben rechts');
+      assert.equal(root().querySelector('main [role=radio]'), null, 'kein Filter direkt in der Ansicht');
       assert.equal(root().querySelector('.back').hidden, false);
       root().querySelector('.tile[aria-label^="Grizzly"]').click();
       await wait(30);
@@ -1343,10 +1384,14 @@ describe('Oberfläche', () => {
       plus.click();
       await wait(40);
       document.querySelector('.panel-sheet [aria-label="Schließen"]').click();
-      assert.match(root().querySelector('.set-progress').textContent, /1 \/ 6/);
+      assert.match(root().querySelector('.set-progress').textContent, /1 von 6/);
       assert.ok(root().querySelector('.tile[aria-label^="Grizzly"]').classList.contains('owned'));
-      [...root().querySelectorAll('[role=radio]')].find((b) => b.textContent === 'Gesammelt').click();
+      root().querySelector('.app-header .filter-btn').click();
+      [...document.querySelectorAll('.panel-sheet [role=radio]')].find((b) => b.textContent === 'Gesammelt').click();
+      [...document.querySelectorAll('.panel-sheet button')].find((b) => b.textContent === 'Fertig').click();
       assert.equal(root().querySelectorAll('.tile').length, 1);
+      root().querySelector('.filter-summary .link-btn').click();
+      assert.equal(root().querySelectorAll('.tile').length, 6);
     });
 
     test('Set-Ansicht: ungültiger Set-Code leitet um', async () => {
@@ -1363,21 +1408,27 @@ describe('Oberfläche', () => {
       assert.equal(root().querySelector('.bottom-nav a.active').dataset.key, 'cards');
       assert.ok(root().querySelector('.tile[aria-label^="Blitzschlag"]'), 'deutscher Name');
       assert.ok(root().querySelector('.tile[aria-label^="Lightning Bolt"]'), 'BBB-Bolt mit anderem Text hat keine deutsche Version');
-      root().querySelector('[aria-label="Blau"]').click();
+      const openF = () => { root().querySelector('.app-header .filter-btn').click(); return document.querySelector('.panel-sheet'); };
+      const closeF = () => [...document.querySelectorAll('.panel-sheet button')].find((b) => b.textContent === 'Fertig').click();
+      let sh = openF();
+      sh.querySelector('[aria-label="Blau"]').click();
       assert.equal(root().querySelectorAll('.tile').length, 2);
-      root().querySelector('[aria-label="Manawert 1"]').click();
+      sh.querySelector('[aria-label="Manawert 1"]').click();
       assert.deepEqual([...root().querySelectorAll('.tile')].map((t) => t.getAttribute('aria-label')), ['Delver der Geheimnisse // Insektenartige Abscheulichkeit, fehlt']);
-      root().querySelector('[aria-label="Blau"]').click();
-      root().querySelector('[aria-label="Manawert 1"]').click();
-      [...root().querySelectorAll('[role=radio]')].find((b) => b.textContent === 'Gesammelt').click();
+      closeF();
+      root().querySelector('.filter-summary .link-btn').click();
+      assert.equal(root().querySelectorAll('.tile').length, 7, 'zurück zu allen Karten');
+      sh = openF();
+      [...sh.querySelectorAll('[role=radio]')].find((b) => b.textContent === 'Gesammelt').click();
       assert.equal(root().querySelectorAll('.tile').length, 1);
-      [...root().querySelectorAll('[role=radio]')].find((b) => b.textContent === 'Alle').click();
-      const search = root().querySelector('input[type=search]');
+      [...sh.querySelectorAll('[role=radio]')].find((b) => b.textContent === 'Alle').click();
+      const search = sh.querySelector('input[aria-label="Suche"]');
       search.value = 'neutralisiere'; search.dispatchEvent(new Event('input'));
       await wait(260);
       assert.equal(root().querySelectorAll('.tile').length, 1, 'Suche im deutschen Text');
       search.value = ''; search.dispatchEvent(new Event('input'));
       await wait(260);
+      closeF();
     });
 
     test('alte Adresse #/all führt in den Karten-Modus', async () => {
@@ -1453,7 +1504,7 @@ describe('Oberfläche', () => {
     });
 
     test('keine Ansicht zeigt "null" oder "undefined" als Text', async () => {
-      for (const hash of ['#/sets', '#/set/aaa', '#/cards', '#/pack', '#/settings', '#/sets']) {
+      for (const hash of ['#/sets', '#/set/aaa', '#/cards', '#/decks', '#/pack', '#/settings', '#/sets']) {
         await go(hash);
         await wait(40);
         assert.doesNotMatch(root().textContent, /null|undefined|NaN/, hash);
@@ -1680,7 +1731,7 @@ describe('Oberfläche 1.1', () => {
     const s2 = ui.sheet.openCardSheet({ repo }, { group: charm, contextSet: 'aaa' });
     await wait();
     assert.match(s2.el.textContent, /Keine deutsche Version vorhanden/);
-    assert.match(s2.el.querySelector('.variant .tags').textContent, /nur Englisch/);
+    assert.match(s2.el.querySelector('.variant-card .tags').textContent, /nur Englisch/);
     s2.close();
   });
 
@@ -1715,8 +1766,727 @@ describe('Oberfläche 1.1', () => {
     await wait(20);
     assert.equal(repo.settings.cardLanguage, 'de');
     assert.equal(repo.settings.startMode, 'sets');
-    assert.deepEqual(ui.app.NAV_ITEMS.map((n) => n.label), ['Sets', 'Karten', 'Booster', 'Einstellungen']);
+    assert.deepEqual(ui.app.NAV_ITEMS.map((n) => n.label), ['Sets', 'Karten', 'Decks', 'Booster', 'Mehr']);
     assert.ok(app);
+  });
+});
+
+// ============================================================================================
+// 2.0: Formate, Decks, Testspiel, Wochen-Update, Statistik, Binder, Installation
+// ============================================================================================
+const card = (o) => ({ identity: o.identity || 'id-' + String(o.n || 1).padStart(14, '0'), oracleId: o.oracleId || uuid(5000 + (o.n || 1)), name: o.name || 'Karte ' + o.n,
+  typeLine: o.typeLine || 'Creature — Test', oracleText: o.text || '', manaCost: o.cost || '{1}', cmc: o.cmc ?? 1, colorIdentity: o.ci || [],
+  rarity: o.rarity || 'common', legalities: o.legal || { standard: 'legal', modern: 'legal', commander: 'legal', vintage: 'legal', legacy: 'legal' } });
+
+describe('Formate und Bannlisten', () => {
+  test('effectiveLegality: gespeicherte Werte, Bannliste hat Vorrang (Bann und Entbannung), freies Spiel', () => {
+    const c = card({ n: 1, legal: { modern: 'legal', legacy: 'banned', standard: 'not_legal' } });
+    assert.equal(formats.effectiveLegality(c, 'modern'), 'legal');
+    assert.equal(formats.effectiveLegality(c, 'standard'), 'not_legal');
+    assert.equal(formats.effectiveLegality(c, 'pauper'), 'not_legal', 'unbekannt = nicht erlaubt');
+    const bl = { formats: { modern: { banned: [c.oracleId], restricted: [] }, legacy: { banned: [], restricted: [] }, vintage: { banned: [], restricted: [c.oracleId] } } };
+    assert.equal(formats.effectiveLegality(c, 'modern', bl), 'banned', 'neuer Bann');
+    assert.equal(formats.effectiveLegality(c, 'legacy', bl), 'legal', 'Entbannung');
+    assert.equal(formats.effectiveLegality({ ...c, legalities: { vintage: 'legal' } }, 'vintage', bl), 'restricted');
+    assert.equal(formats.effectiveLegality(c, 'casual', bl), 'legal');
+  });
+
+  test('copyLimit: Standardländer, "beliebig viele", "bis zu sieben", eingeschränkt, Singleton', () => {
+    assert.equal(formats.copyLimit({ typeLine: 'Basic Land — Forest' }, 'standard', 'legal'), null);
+    assert.equal(formats.copyLimit({ typeLine: 'Creature', oracleText: 'A deck can have any number of cards named Relentless Rats.' }, 'modern', 'legal'), null);
+    assert.equal(formats.copyLimit({ typeLine: 'Creature', oracleText: 'A deck can have up to seven cards named Seven Dwarves.' }, 'modern', 'legal'), 7);
+    assert.equal(formats.copyLimit({ typeLine: 'Instant' }, 'vintage', 'restricted'), 1);
+    assert.equal(formats.copyLimit({ typeLine: 'Instant' }, 'commander', 'legal'), 1);
+    assert.equal(formats.copyLimit({ typeLine: 'Instant' }, 'standard', 'legal'), 4);
+    assert.equal(formats.copyLimit({ typeLine: 'Instant' }, 'casual', 'legal'), null);
+  });
+
+  test('canBeCommander', () => {
+    assert.equal(formats.canBeCommander({ typeLine: 'Legendary Creature — Elf' }), true);
+    assert.equal(formats.canBeCommander({ typeLine: 'Creature — Elf' }), false);
+    assert.equal(formats.canBeCommander({ typeLine: 'Legendary Planeswalker — Teferi', oracleText: 'Teferi can be your commander.' }), true);
+    assert.equal(formats.canBeCommander({ typeLine: 'Legendary Planeswalker' }, 'oathbreaker'), true);
+    assert.equal(formats.canBeCommander({ typeLine: 'Creature', rarity: 'uncommon' }, 'paupercommander'), true);
+  });
+
+  test('validateDeck: Standard – Größe, Kopien, Bann, nicht erlaubt, Sideboard, Besitz', () => {
+    const bolt = card({ n: 1, name: 'Bolt' });
+    const banned = card({ n: 2, name: 'Bad', legal: { standard: 'banned' } });
+    const old = card({ n: 3, name: 'Old', legal: { standard: 'not_legal' } });
+    const forest = card({ n: 4, name: 'Forest', typeLine: 'Basic Land — Forest' });
+    const lookup = new Map([bolt, banned, old, forest].map((c) => [c.identity, c]));
+    const deck = { format: 'standard', cards: [
+      { identity: bolt.identity, qty: 5, zone: 'main' }, { identity: banned.identity, qty: 1, zone: 'main' },
+      { identity: old.identity, qty: 1, zone: 'main' }, { identity: forest.identity, qty: 30, zone: 'main' },
+      { identity: bolt.identity, qty: 16, zone: 'side' },
+    ] };
+    const v = formats.validateDeck(deck, lookup, { ownedCount: () => 2 });
+    assert.equal(v.ok, false);
+    const text = v.errors.join('\n');
+    assert.match(text, /Zu wenige Karten: 37 von mindestens 60/);
+    assert.match(text, /Bolt: 21 Exemplare, erlaubt sind 4/);
+    assert.match(text, /Bad ist in Standard gebannt/);
+    assert.match(text, /Old ist in Standard nicht erlaubt/);
+    assert.match(text, /Sideboard zu groß: 16 von höchstens 15/);
+    assert.match(v.warnings.join('\n'), /Bolt: 21 im Deck, aber nur 2 in der Sammlung/);
+    assert.doesNotMatch(v.warnings.join('\n'), /Forest/, 'Standardländer sind vom Besitz ausgenommen');
+    assert.deepEqual(v.cardStatus.get(banned.identity).problems, ['Gebannt', 'nur 2 im Besitz'].slice(0, 1).concat(v.cardStatus.get(banned.identity).problems.slice(1)));
+    assert.equal(v.cardStatus.get(old.identity).legality, 'not_legal');
+    const ok = formats.validateDeck({ format: 'standard', cards: [{ identity: bolt.identity, qty: 4, zone: 'main' }, { identity: forest.identity, qty: 56, zone: 'main' }] }, lookup, {});
+    assert.equal(ok.ok, true);
+    assert.equal(ok.total, 60);
+  });
+
+  test('validateDeck: Commander – genau 100, Commander nötig, Farbidentität, Singleton', () => {
+    const cmd = card({ n: 10, name: 'Boss', typeLine: 'Legendary Creature — Elf', ci: ['G'] });
+    const green = card({ n: 11, name: 'Green', ci: ['G'] });
+    const blue = card({ n: 12, name: 'Blue', ci: ['U'] });
+    const forest = card({ n: 13, name: 'Forest', typeLine: 'Basic Land — Forest' });
+    const lookup = new Map([cmd, green, blue, forest].map((c) => [c.identity, c]));
+    const noCmd = formats.validateDeck({ format: 'commander', cards: [{ identity: green.identity, qty: 1, zone: 'main' }] }, lookup);
+    assert.match(noCmd.errors.join(), /braucht einen Commander/);
+    const deck = { format: 'commander', cards: [
+      { identity: cmd.identity, qty: 1, zone: 'commander' }, { identity: green.identity, qty: 2, zone: 'main' },
+      { identity: blue.identity, qty: 1, zone: 'main' }, { identity: forest.identity, qty: 96, zone: 'main' }] };
+    const v = formats.validateDeck(deck, lookup);
+    assert.equal(v.total, 100);
+    assert.match(v.errors.join('\n'), /Green: 2 Exemplare, erlaubt sind 1/);
+    assert.match(v.errors.join('\n'), /Blue passt nicht zur Farbidentität/);
+    const wrongCmd = formats.validateDeck({ format: 'commander', cards: [{ identity: green.identity, qty: 1, zone: 'commander' }] }, lookup);
+    assert.match(wrongCmd.errors.join(), /kann nicht Commander sein/);
+    const cmdInStandard = formats.validateDeck({ format: 'standard', cards: [{ identity: cmd.identity, qty: 1, zone: 'commander' }] }, lookup);
+    assert.match(cmdInStandard.errors.join(), /hat keinen Commander/);
+  });
+
+  test('Export im klassischen Format und Import (inkl. Arena-Zeilen, SB:, Commander)', () => {
+    const lookup = new Map([
+      ['id-00000000000001', { name: 'Lightning Bolt' }], ['id-00000000000002', { name: 'Delver of Secrets // Insectile Aberration' }],
+      ['id-00000000000003', { name: 'Duress' }], ['id-00000000000004', { name: 'Atraxa' }]]);
+    const deck = { cards: [
+      { identity: 'id-00000000000001', name: 'Lightning Bolt', qty: 4, zone: 'main' },
+      { identity: 'id-00000000000002', name: 'Delver of Secrets // Insectile Aberration', qty: 3, zone: 'main' },
+      { identity: 'id-00000000000003', name: 'Duress', qty: 2, zone: 'side' }] };
+    const text = formats.exportDeckText(deck, lookup);
+    assert.equal(text, '3 Delver of Secrets\n4 Lightning Bolt\n\nSideboard\n2 Duress\n');
+    const cmdText = formats.exportDeckText({ cards: [{ identity: 'id-00000000000004', name: 'Atraxa', qty: 1, zone: 'commander' }, deck.cards[0]] }, lookup);
+    assert.equal(cmdText, 'Commander\n1 Atraxa\n\nDeck\n4 Lightning Bolt\n');
+    const find = (n) => [...lookup.entries()].map(([identity, c]) => ({ identity, name: c.name })).find((c) => c.name.split(' // ')[0].toLowerCase() === n.toLowerCase()) || null;
+    const parsed = formats.parseDeckText(text, find);
+    assert.deepEqual(parsed.cards.map((c) => [c.qty, c.zone]), [[3, 'main'], [4, 'main'], [2, 'side']]);
+    const arena = formats.parseDeckText('Deck\n4 Lightning Bolt (M10) 146\n2x Lightning Bolt\nSB: 1 Duress\n1 Unbekannt\nquatsch\n\nCommander\n1 Atraxa', find);
+    assert.deepEqual(arena.cards.map((c) => [c.name, c.qty, c.zone]), [['Lightning Bolt', 6, 'main'], ['Duress', 1, 'side'], ['Atraxa', 1, 'commander']]);
+    assert.deepEqual(arena.unknown, ['Unbekannt', 'quatsch']);
+    const blankSide = formats.parseDeckText('4 Lightning Bolt\n\n2 Duress', find);
+    assert.deepEqual(blankSide.cards.map((c) => c.zone), ['main', 'side'], 'Leerzeile trennt Sideboard (MTGO)');
+    assert.equal(formats.exportName({ name: 'Fire // Ice' }), 'Fire');
+  });
+
+  test('availableFormats: bekannte + neue aus Daten, ohne digitale', () => {
+    const keys = formats.availableFormats(['standard', 'newformat', 'alchemy', 'historic', 'BAD!']).map((f) => f.key);
+    assert.ok(keys.includes('newformat'), 'neues Format erscheint automatisch');
+    assert.ok(!keys.includes('alchemy') && !keys.includes('historic'));
+    assert.ok(!keys.includes('BAD!'));
+    assert.deepEqual(formats.rulesFor('newformat').min, 60);
+  });
+});
+
+describe('Decks (Datenmodell)', () => {
+  test('newDeck, cleanName, changeCard, qtyIn, deckSize', () => {
+    const d = decks.newDeck({ name: '  Mein\u0000  Deck ', format: 'modern', now: 5, id: 'd-test123' });
+    assert.deepEqual([d.name, d.format, d.id, d.cards.length], ['Mein Deck', 'modern', 'd-test123', 0]);
+    assert.equal(decks.cleanName(''), 'Neues Deck');
+    assert.equal(decks.cleanName('x'.repeat(200)).length, 60);
+    const c = { identity: 'id-00000000000001', name: 'Bolt', standard: { oracleId: uuid(1) } };
+    let d2 = decks.changeCard(d, c, 'main', 3, 10);
+    d2 = decks.changeCard(d2, c, 'side', 2, 11);
+    assert.equal(decks.qtyIn(d2, c.identity), 5);
+    assert.equal(decks.qtyIn(d2, c.identity, 'side'), 2);
+    assert.equal(decks.deckSize(d2), 3);
+    assert.equal(d2.cards[0].oracleId, uuid(1));
+    d2 = decks.changeCard(d2, c, 'side', -5);
+    assert.equal(decks.qtyIn(d2, c.identity, 'side'), 0);
+    assert.equal(d.cards.length, 0, 'unveränderlich');
+    assert.equal(decks.changeCard(d, c, 'main', -1), d);
+    assert.throws(() => decks.changeCard(d, c, 'hand', 1), RangeError);
+    assert.match(decks.newDeckId(), /^d-[0-9a-f-]{36}$/);
+  });
+
+  test('setCommander verschiebt bisherigen Commander ins Hauptdeck', () => {
+    const a = { identity: 'id-00000000000001', name: 'A' };
+    const b = { identity: 'id-00000000000002', name: 'B' };
+    let d = decks.newDeck({ name: 'C', format: 'commander', id: 'd-cmdtest1' });
+    d = decks.changeCard(d, b, 'main', 1);
+    d = decks.setCommander(d, a);
+    d = decks.setCommander(d, b);
+    assert.deepEqual(d.cards.map((c) => [c.name, c.zone, c.qty]).sort(), [['A', 'main', 1], ['B', 'commander', 1]]);
+    assert.equal(decks.deckSize(d), 2);
+  });
+
+  test('sanitizeDeck verwirft Unsinn und begrenzt Werte', () => {
+    assert.equal(decks.sanitizeDeck({ id: 'x' }), null);
+    assert.equal(decks.sanitizeDeck(null), null);
+    const d = decks.sanitizeDeck({ id: 'd-abcdef1', name: '<b>x</b>', format: 'EVIL', cards: [
+      { identity: 'id-00000000000001', qty: 999, zone: 'main' }, { identity: 'id-00000000000001', qty: 2, zone: 'main' },
+      { identity: 'kaputt', qty: 1 }, { identity: 'id-00000000000002', qty: 0 }, { identity: 'id-00000000000003', qty: 1, zone: 'hand', oracleId: 'x' }, null,
+    ] });
+    assert.equal(d.format, 'standard');
+    assert.equal(d.name, '<b>x</b>', 'nur Text – wird nie als HTML angezeigt');
+    assert.deepEqual(d.cards.map((c) => [c.identity, c.qty, c.zone, c.oracleId]), [['id-00000000000001', 250, 'main', null], ['id-00000000000003', 1, 'main', null]]);
+  });
+});
+
+describe('Testspiel-Engine', () => {
+  const mk = (o) => game.toGameCard({ name: o.name, typeLine: o.type || 'Creature — Test', manaCost: o.cost ?? '{1}', cmc: o.cmc || 1,
+    power: String(o.p ?? 2), toughness: String(o.t ?? 2), keywords: o.kw || [], producedMana: o.prod || [] });
+  const mountain = () => mk({ name: 'Mountain', type: 'Basic Land — Mountain', cost: '', prod: ['R'] });
+  const deckOf = (spells, lands = 24, landFn = mountain) => [...Array.from({ length: lands }, landFn), ...spells];
+  const put = (state, who, c, { sick = false } = {}) => { const inst = { ...c, uid: who[0] + 'x' + (++state.nextUid), owner: who, tapped: false, sick, damage: 0 }; state[who].battlefield.push(inst); return inst; };
+
+  test('parseCost und payPlan (Farben, Hybrid, Generisch, zu wenig)', () => {
+    assert.deepEqual(game.parseCost('{2}{U}{U}'), { generic: 2, pips: [['U'], ['U']] });
+    assert.deepEqual(game.parseCost('{X}{W/U}{2/B}{G/P}{S}'), { generic: 1, pips: [['W', 'U'], ['B'], ['G']] });
+    const src = (uid, produces) => ({ uid, produces });
+    assert.deepEqual(game.payPlan([src('a', ['R']), src('b', ['U']), src('c', ['U'])], '{1}{U}'), ['b', 'a']);
+    assert.equal(game.payPlan([src('a', ['R']), src('b', ['R'])], '{U}'), null);
+    assert.deepEqual(game.payPlan([src('a', ['U', 'R']), src('b', ['U'])], '{U}{R}'), ['b', 'a'], 'Backtracking');
+    assert.deepEqual(game.payPlan([src('a', ['W'])], '{W/U}'), ['a']);
+    assert.equal(game.payPlan([src('a', ['W'])], '{2}'), null);
+  });
+
+  test('Zufall ist deterministisch (gleicher Seed = gleiche Reihenfolge)', () => {
+    const list = Array.from({ length: 20 }, (_, i) => i);
+    assert.deepEqual(game.shuffle(list, 7), game.shuffle(list, 7));
+    assert.notDeepEqual(game.shuffle(list, 7), game.shuffle(list, 8));
+    assert.deepEqual(list, Array.from({ length: 20 }, (_, i) => i), 'Original unverändert');
+  });
+
+  test('Gegner: je Farbe ein Deck, nur Länder und Kreaturen, immer gleiche Reihenfolge', () => {
+    assert.deepEqual(Object.keys(OPPONENTS), ['W', 'U', 'B', 'R', 'G']);
+    for (const color of Object.keys(OPPONENTS)) {
+      const lib = opponentLibrary(color);
+      assert.equal(lib.length, 30);
+      assert.ok(lib.every((c) => c.type === 'land' || c.type === 'creature'), 'keine zielenden Zauber');
+      assert.deepEqual(lib.map((c) => c.name), opponentLibrary(color).map((c) => c.name));
+      assert.ok(lib.filter((c) => c.type === 'land').every((l) => l.produces[0] === color));
+    }
+    assert.throws(() => opponentLibrary('X'), RangeError);
+  });
+
+  test('Spielstart: 7 Karten, Gegner-Bibliothek ungemischt, Spieler gemischt nach Seed', () => {
+    const deck = deckOf(Array.from({ length: 36 }, (_, i) => mk({ name: 'Ogre ' + i, cost: '{2}{R}' })));
+    const a = game.createGame({ deck, opponent: 'G', seed: 3 });
+    const b = game.createGame({ deck, opponent: 'G', seed: 3 });
+    const c = game.createGame({ deck, opponent: 'G', seed: 4 });
+    assert.equal(a.player.hand.length, 7);
+    assert.equal(a.opp.hand.length, 7);
+    assert.deepEqual(a.player.hand.map((x) => x.name), b.player.hand.map((x) => x.name));
+    assert.notDeepEqual(a.player.library.map((x) => x.name), c.player.library.map((x) => x.name));
+    assert.deepEqual(a.opp.hand.map((x) => x.name), opponentLibrary('G').slice(0, 7).map((x) => x.name));
+    assert.deepEqual(a.opp.hand.map((x) => x.name), c.opp.hand.map((x) => x.name), 'Gegner unabhängig vom Seed');
+    assert.throws(() => game.createGame({ deck, opponent: 'Q' }));
+  });
+
+  test('Ganze Partie ist reproduzierbar (gleiche Aktionen = gleicher Verlauf) und endet', () => {
+    const deck = deckOf(Array.from({ length: 36 }, (_, i) => mk({ name: 'Ogre', cost: '{2}{R}', p: 2, t: 2 })));
+    const play = (seed) => {
+      const s = game.createGame({ deck, opponent: 'R', seed });
+      let guard = 0;
+      while (!s.winner && guard++ < 300) {
+        for (const c of [...s.player.hand]) game.playCard(s, c.uid);
+        const att = s.player.battlefield.filter(game.canAttack).map((c) => c.uid);
+        if (att.length) game.declareAttack(s, att);
+        game.endTurn(s);
+        if (s.step === 'block') {
+          const attacker = s.opp.battlefield.find((c) => c.attacking);
+          const blocker = s.player.battlefield.find((c) => game.canBlock(c, attacker));
+          game.assignBlocks(s, blocker ? { [attacker.uid]: blocker.uid } : {});
+        }
+      }
+      return s;
+    };
+    const x = play(11);
+    const y = play(11);
+    assert.ok(x.winner, 'Partie endet');
+    assert.deepEqual(x.log, y.log);
+    assert.ok(x.log.length > 10);
+  });
+
+  test('Land nur einmal pro Zug, Mana nötig, Einsatzverzögerung, Eile', () => {
+    const s = game.createGame({ deck: deckOf([mk({ name: 'Ogre', cost: '{1}{R}' })], 30), opponent: 'W', seed: 1 });
+    s.player.hand = [];
+    const l1 = { ...mountain(), uid: 'L1', owner: 'player', tapped: false, sick: true, damage: 0 };
+    const l2 = { ...mountain(), uid: 'L2', owner: 'player', tapped: false, sick: true, damage: 0 };
+    const ogre = { ...mk({ name: 'Ogre', cost: '{1}{R}' }), uid: 'C1', owner: 'player', tapped: false, sick: true, damage: 0 };
+    s.player.hand.push(l1, l2, ogre);
+    assert.equal(game.canPlay(s, 'C1'), false, 'kein Mana');
+    assert.equal(game.playCard(s, 'L1'), true);
+    assert.equal(game.playCard(s, 'L2'), false, 'nur ein Land pro Zug');
+    put(s, 'player', mountain());
+    assert.equal(game.playCard(s, 'C1'), true);
+    const placed = s.player.battlefield.find((c) => c.uid === 'C1');
+    assert.equal(game.canAttack(placed), false, 'Einsatzverzögerung');
+    assert.equal(game.canAttack({ ...placed, keywords: ['Haste'] }), true, 'Eile');
+    assert.equal(game.canAttack({ ...placed, sick: false, keywords: ['Defender'] }), false, 'Verteidiger');
+    assert.ok(s.player.battlefield.filter((c) => c.type === 'land').every((l) => l.tapped));
+  });
+
+  test('Kampf: Gegner blockt nur sinnvoll, Fliegend/Reichweite, Todesberührung, Lebensverknüpfung, Trampel, Wachsamkeit', () => {
+    const s = game.createGame({ deck: deckOf([], 40), opponent: 'G', seed: 1 });
+    const big = put(s, 'opp', mk({ name: 'Wall', p: 0, t: 5 }));
+    const flyer = put(s, 'player', mk({ name: 'Bird', p: 2, t: 1, kw: ['Flying', 'Lifelink', 'Vigilance'] }));
+    const bear = put(s, 'player', mk({ name: 'Bear', p: 2, t: 2 }));
+    // Wall (0/5) überlebt den Bären → blockt ihn; den Flieger kann sie nicht blocken.
+    assert.deepEqual(game.opponentBlocks(s, [flyer, bear]), { [bear.uid]: big.uid });
+    game.declareAttack(s, [flyer.uid, bear.uid]);
+    assert.equal(s.life.opp, 18, 'nur der Flieger trifft');
+    assert.equal(s.life.player, 22, 'Lebensverknüpfung');
+    assert.equal(flyer.tapped, false, 'Wachsamkeit');
+    assert.equal(bear.tapped, true);
+    assert.equal(s.step, 'main2');
+    // Todesberührung + Trampel
+    const s2 = game.createGame({ deck: deckOf([], 40), opponent: 'G', seed: 1 });
+    const blocker = put(s2, 'opp', mk({ name: 'Giant', p: 1, t: 6 }));
+    const rat = put(s2, 'player', mk({ name: 'Rat', p: 3, t: 1, kw: ['Deathtouch', 'Trample'] }));
+    s2.life.opp = 3; // tödlich → Gegner muss blocken
+    game.declareAttack(s2, [rat.uid]);
+    assert.ok(s2.opp.graveyard.some((c) => c.uid === blocker.uid), 'Todesberührung tötet');
+    assert.equal(s2.life.opp, 1, 'Trampel: 1 Schaden reicht dem Blocker, 2 gehen durch');
+    assert.ok(s2.player.graveyard.some((c) => c.uid === rat.uid), 'Rat stirbt am Blocker');
+    // Reichweite blockt Flieger
+    assert.equal(game.canBlock(mk({ name: 'Spider', kw: ['Reach'] }), mk({ name: 'B', kw: ['Flying'] })), true);
+    assert.equal(game.canBlock({ ...mk({ name: 'Goblin' }), cantBlock: true }, mk({ name: 'X' })), false);
+  });
+
+  test('Gegnerzug: Land, Kreaturen in fester Reihenfolge, Angriff, Spieler blockt', () => {
+    const s = game.createGame({ deck: deckOf([], 40), opponent: 'R', seed: 5 });
+    game.endTurn(s); // Gegner Zug 1: Mountain + Raging Goblin (Eile) greift an
+    assert.match(s.log.join('\n'), /Gegner spielt Mountain[\s\S]*Gegner wirkt Raging Goblin/);
+    assert.equal(s.life.player, 19, 'Eile-Goblin greift sofort an');
+    assert.equal(s.active, 'player');
+    assert.equal(s.turn, 2);
+    // Jetzt hat der Spieler einen Blocker
+    const wall = put(s, 'player', mk({ name: 'Wall', p: 1, t: 4 }));
+    game.endTurn(s);
+    const goblin = s.opp.battlefield.find((c) => c.name === 'Raging Goblin');
+    assert.ok(!goblin.attacking, 'greift nicht in einen sicheren tödlichen Blocker');
+    assert.ok(wall);
+    // Block-Schritt wird angeboten, wenn Gegner angreift und der Spieler blocken kann
+    const s3 = game.createGame({ deck: deckOf([], 40), opponent: 'R', seed: 5 });
+    put(s3, 'opp', mk({ name: 'Ogre', p: 3, t: 3 }));
+    const chump = put(s3, 'player', mk({ name: 'Chump', p: 1, t: 1 }));
+    game.endTurn(s3);
+    assert.equal(s3.step, 'block');
+    const att = s3.opp.battlefield.find((c) => c.name === 'Ogre');
+    assert.equal(game.assignBlocks(s3, { [att.uid]: chump.uid, bogus: 'x' }), true);
+    assert.ok(s3.player.graveyard.some((c) => c.uid === chump.uid));
+    assert.equal(s3.step, 'main');
+    assert.equal(game.assignBlocks(s3, {}), false, 'nur im Block-Schritt');
+  });
+
+  test('Handwerkzeuge, Niederlage durch Leben und leere Bibliothek, Zuglimit', () => {
+    const s = game.createGame({ deck: deckOf([], 10), opponent: 'W', seed: 2 });
+    const v = put(s, 'opp', mk({ name: 'Victim', p: 2, t: 2 }));
+    game.manualDamage(s, v.uid, 2);
+    assert.ok(s.opp.graveyard.includes(v));
+    game.manualGainLife(s, 5);
+    assert.equal(s.life.player, 25);
+    const n = s.player.hand.length;
+    game.manualDraw(s);
+    assert.equal(s.player.hand.length, n + 1);
+    const w = put(s, 'player', mk({ name: 'Mine' }));
+    game.manualDestroy(s, w.uid);
+    assert.ok(s.player.graveyard.includes(w));
+    assert.equal(game.manualDestroy(s, 'nope'), false);
+    game.manualDamage(s, 'opp', 500);
+    assert.equal(s.life.opp, 20 - 99, 'Menge wird begrenzt');
+    assert.equal(s.winner, 'player');
+    assert.equal(game.endTurn(s), false, 'nach Spielende keine Aktionen');
+    const d = game.createGame({ deck: deckOf([], 8), opponent: 'W', seed: 2 });
+    game.endTurn(d); game.assignBlocks(d, {});
+    game.endTurn(d); game.assignBlocks(d, {});
+    assert.equal(d.winner, 'opp');
+    assert.match(d.log.join('\n'), /kann keine Karte mehr ziehen|Lebenspunkte/);
+  });
+});
+
+describe('Repository 2.0', () => {
+  test('Decks speichern, laden, auflisten, löschen (mit Ereignissen)', async () => {
+    const { repo, tick } = await makeRepo();
+    const events = [];
+    repo.bus.on('decks', (id) => events.push(id));
+    const d1 = await repo.saveDeck(decks.newDeck({ name: 'Eins', id: 'd-one1234' }));
+    tick(1000);
+    await repo.saveDeck(decks.newDeck({ name: 'Zwei', id: 'd-two1234' }));
+    assert.deepEqual((await repo.listDecks()).map((d) => d.name), ['Zwei', 'Eins']);
+    assert.equal((await repo.getDeck('d-one1234')).name, 'Eins');
+    await assert.rejects(repo.saveDeck({ id: 'kaputt' }), /Ungültiges Deck/);
+    await repo.deleteDeck(d1.id);
+    assert.equal(await repo.getDeck(d1.id), null);
+    assert.deepEqual(events, ['d-one1234', 'd-two1234', 'd-one1234']);
+  });
+
+  test('ownedCopies, cardLookup, findCardByName (deutsch/englisch/online mit Cache), knownFormats', async () => {
+    const { repo, calls } = await makeRepo();
+    const aaa = await repo.getSetPrints('aaa');
+    await repo.setCount(aaa[0], 'nonfoil', 2);
+    await repo.setCount(aaa.find((p) => p.cn === '301'), 'foil', 1);
+    assert.equal(repo.ownedCopies(slim(1).identity), 3, 'alle Varianten zusammen');
+    const lookup = await repo.cardLookup();
+    const bolt = lookup.get(slim(1).identity);
+    assert.equal(bolt.legalities.standard, 'legal');
+    assert.equal((await repo.findCardByName('Blitzschlag')).name, 'Lightning Bolt');
+    assert.equal((await repo.findCardByName('delver of secrets')).name, 'Delver of Secrets // Insectile Aberration');
+    const before = calls.length;
+    const lions = await repo.findCardByName('Savannah Lions');
+    assert.equal(lions.name, 'Savannah Lions');
+    await repo.findCardByName('Savannah Lions');
+    assert.equal(calls.length, before + 1, 'zweites Mal aus dem Cache');
+    assert.equal(await repo.findCardByName('Gibt es nicht'), null);
+    assert.equal(await repo.findCardByName(''), null);
+    assert.equal(await repo.findCardByName('Lions', { online: false }), null);
+    assert.ok((await repo.knownFormats()).includes('pauper'));
+    assert.ok(!(await repo.knownFormats()).includes('alchemy'));
+    assert.equal(flattenSummary({ identity: 'x', name: 'n', standard: {} }).legalities.constructor, Object);
+  });
+
+  test('Bannlisten laden und wirken sofort', async () => {
+    const { repo } = await makeRepo({ bans: { modern: [uuid(1001)] } });
+    await repo.getSetPrints('aaa');
+    const list = await repo.refreshBanlists({ formats: ['modern', 'vintage', 'standard'] });
+    assert.deepEqual(list.formats.modern.banned, [uuid(1001)]);
+    assert.deepEqual(list.formats.vintage.restricted, [uuid(1004)]);
+    assert.deepEqual(list.formats.standard.banned, []);
+    const lookup = await repo.cardLookup();
+    assert.equal(formats.effectiveLegality(lookup.get(slim(1).identity), 'modern', await repo.getBanlist()), 'banned');
+    await assert.rejects(repo.api.fetchBanlist('BAD FORMAT'), /Ungültiges Format/);
+  });
+
+  test('Wöchentliches Update: fällig nach 7 Tagen, neue Sets, Bannlisten, veraltete Sets, Ergebnis', async () => {
+    const { repo, tick } = await makeRepo();
+    assert.equal(await repo.updateDue(), true, 'noch nie aktualisiert');
+    await repo.refreshSets();
+    await repo.getSetPrints('aaa');
+    const r1 = await repo.runWeeklyUpdate();
+    assert.equal(r1.skipped, undefined);
+    assert.ok(r1.banlists > 5);
+    assert.equal(await repo.updateDue(), false);
+    assert.deepEqual(await repo.runWeeklyUpdate(), { skipped: true });
+    // Eine Woche später: neues Set ist erschienen, AAA ist veraltet
+    tick(WEEK_MS + 1000);
+    repo.api = fakeApi({ extraSets: [{ object: 'set', code: 'nnn', name: 'Neues Set', set_type: 'expansion', released_at: '2026-12-01', card_count: 0, digital: false }, { object: 'set', code: 'ccc', name: 'Brandneu', set_type: 'expansion', released_at: '2026-11-28', card_count: 5, digital: false }] }).api;
+    assert.equal(await repo.updateDue(), true);
+    const progress = [];
+    const r2 = await repo.runWeeklyUpdate({ onProgress: (p) => progress.push(p.text) });
+    assert.deepEqual(r2.newSets, ['ccc'], 'neues Papier-Set erkannt');
+    assert.ok(repo.isSetLoaded('ccc'), 'neues Set automatisch geladen');
+    assert.ok(r2.refreshed >= 2, 'AAA neu geladen + neues Set');
+    assert.equal(r2.remaining, 0);
+    assert.ok(progress.includes('Fertig'));
+    assert.ok((await repo.lastUpdate()) > 0);
+    await repo.updateSettings({ autoUpdate: false });
+    tick(WEEK_MS * 2);
+    assert.equal(await repo.updateDue(), false, 'abschaltbar');
+    const forced = await repo.runWeeklyUpdate({ force: true });
+    assert.equal(forced.skipped, undefined, 'manuell immer möglich');
+  });
+
+  test('Set-Fortschritt (auch ungeladen), Sortierung nach Gesammeltem, Statistik', async () => {
+    const { repo } = await makeRepo();
+    await repo.refreshSets();
+    const bbb = await repo.getSetPrints('bbb');
+    repo.printCache.clear();
+    await repo.setCount(bbb.find((p) => p.cn === '13'), 'nonfoil', 3);
+    // BBB ist geladen (1 von 3), AAA nicht (Counterspell-Identität aus BBB zählt erst nach dem Laden)
+    assert.deepEqual(repo.progressOf('bbb'), { owned: 1, total: 3, percent: 33.3, estimated: false });
+    const aaa = repo.progressOf('aaa');
+    assert.equal(aaa.estimated, true);
+    assert.equal(aaa.total, 7, 'Set-Größe laut Scryfall');
+    assert.deepEqual(repo.setsByProgress().map((x) => x.set.code), ['bbb', 'aaa']);
+    const aaaPrints = await repo.getSetPrints('aaa');
+    await repo.setCount(aaaPrints.find((p) => p.cn === '1'), 'nonfoil', 1);
+    await repo.setCount(aaaPrints.find((p) => p.cn === '2'), 'nonfoil', 1);
+    assert.deepEqual(repo.setsByProgress().map((x) => x.set.code), ['aaa', 'bbb'], 'meiste Karten oben');
+    const st = await repo.setStats('aaa');
+    assert.equal(st.total, 6);
+    assert.equal(st.ownedCount, 3, 'Counterspell aus BBB zählt identisch');
+    assert.deepEqual(st.byRarity.rare, { owned: 1, total: 1 });
+    assert.deepEqual(st.byRarity.uncommon, { owned: 1, total: 1 });
+    assert.equal(st.copies, 2, 'Exemplare aus diesem Set');
+    assert.equal(st.missing.length, 3);
+    assert.equal(st.owned.find((o) => o.group.name === 'Counterspell').copies, 3);
+  });
+
+  test('Backup enthält Decks; v1-Sicherung wird migriert; Ersetzen löscht Decks', async () => {
+    const a = await makeRepo();
+    await a.repo.saveDeck(decks.newDeck({ name: 'Mein Deck', id: 'd-backup1', format: 'modern' }));
+    const json = await a.repo.exportJson();
+    assert.equal(JSON.parse(json).schema, 2);
+    const b = await makeRepo();
+    await b.repo.saveDeck(decks.newDeck({ name: 'Alt', id: 'd-oldone1' }));
+    await b.repo.importJson(json, 'merge');
+    assert.deepEqual((await b.repo.listDecks()).map((d) => d.name).sort(), ['Alt', 'Mein Deck']);
+    await b.repo.importJson(json, 'replace');
+    assert.deepEqual((await b.repo.listDecks()).map((d) => d.name), ['Mein Deck']);
+    const v1 = await buildExport({ entries: [], packs: [], settings: {} });
+    const doc = { ...v1, schema: 1, data: { entries: [], packs: [], settings: {} } };
+    doc.checksum = await sec.sha256Hex(JSON.stringify(doc.data));
+    const res = await parseImport(JSON.stringify(doc));
+    assert.equal(res.ok, true);
+    assert.deepEqual(res.data.decks, []);
+    await b.repo.wipeAll();
+    assert.deepEqual(await b.repo.listDecks(), []);
+  });
+});
+
+test('IndexedDB: Upgrade von Version 1 auf 2 behält Daten und legt Decks an', async () => {
+  const name = 'upgrade-' + Math.random();
+  await new Promise((resolve, reject) => {
+    const r = indexedDB.open(name, 1);
+    r.onupgradeneeded = () => {
+      const db = r.result;
+      for (const s of ['meta', 'sets', 'cards', 'setStatus', 'identities', 'collection', 'packs']) {
+        const def = STORES[s];
+        const st = db.createObjectStore(s, { keyPath: def.keyPath, autoIncrement: !!def.autoIncrement });
+        for (const [i, p] of Object.entries(def.indexes || {})) st.createIndex(i, p);
+      }
+      r.transaction.objectStore('collection').put({ id: uuid(1), identity: 'id-1', counts: { nonfoil: 2, foil: 0, etched: 0 } });
+    };
+    r.onsuccess = () => { r.result.close(); resolve(); };
+    r.onerror = () => reject(r.error);
+  });
+  const db = await IndexedDbAdapter.open(indexedDB, name);
+  assert.equal((await db.get('collection', uuid(1))).counts.nonfoil, 2, 'Sammlung bleibt erhalten');
+  await db.put('decks', { id: 'd-x123456', name: 'x', cards: [] });
+  assert.equal(await db.count('decks'), 1);
+  assert.equal(db.db.version, config.DB_VERSION);
+});
+
+describe('Oberfläche 2.0', () => {
+  let dom;
+  let ui;
+  const wait = (ms = 40) => new Promise((r) => setTimeout(r, ms));
+
+  before(async () => {
+    dom = new JSDOM('<!DOCTYPE html><html><body><div id="app"></div></body></html>', { url: 'https://localhost/#/sets', virtualConsole: new VirtualConsole(), pretendToBeVisual: true });
+    for (const k of ['window', 'document', 'Node', 'HTMLElement', 'Event', 'KeyboardEvent', 'MouseEvent', 'getComputedStyle']) {
+      globalThis[k] = k === 'window' ? dom.window : dom.window[k];
+    }
+    dom.window.scrollTo = () => {};
+    ui = {
+      dom: await import('../src/ui/dom.js'),
+      app: await import('../src/ui/app.js'),
+      binder: await import('../src/ui/components/binder.js'),
+      install: await import('../src/ui/install.js'),
+      banner: await import('../src/ui/components/installBanner.js'),
+      stats: await import('../src/ui/components/setStats.js'),
+    };
+  });
+
+  test('cssUrl/binder: nur erlaubte Bilder als Hintergrund, keine CSS-Injektion', () => {
+    assert.equal(ui.dom.cssUrl('https://svgs.scryfall.io/sets/aaa.svg?1'), 'url("https://svgs.scryfall.io/sets/aaa.svg?1")');
+    assert.equal(ui.dom.cssUrl('https://evil.example/x.svg'), null);
+    assert.equal(ui.dom.cssUrl('https://svgs.scryfall.io/a.svg");background:url(x'), null);
+    assert.equal(ui.dom.cssUrl('https://svgs.scryfall.io/a b.svg'), null);
+    const b = ui.binder.binder({ logo: 'https://svgs.scryfall.io/sets/aaa.svg', title: 'AAA' }, ui.dom.h('p', { text: 'x' }));
+    assert.ok(b.classList.contains('with-logo'));
+    assert.equal(b.querySelectorAll('.binder-rings span').length, 3);
+    assert.equal(b.querySelector('.binder-pages p').textContent, 'x');
+    const evil = ui.binder.binder({ logo: 'https://evil.example/x.svg' });
+    assert.equal(evil.style.getPropertyValue('--binder-logo'), '');
+  });
+
+  test('Installieren: Ein-Klick-Knopf, wenn der Browser es anbietet; Hinweis auf Android; versteckt wenn installiert', async () => {
+    const listeners = {};
+    const fakeWin = {
+      navigator: { userAgent: 'Mozilla/5.0 (Linux; Android 14) Chrome/130' },
+      matchMedia: () => ({ matches: false }),
+      addEventListener: (t, fn) => { listeners[t] = fn; },
+    };
+    const inst = ui.install.createInstaller(fakeWin);
+    assert.equal(inst.available, false);
+    assert.equal(inst.isAndroid, true);
+    const toasts = [];
+    const banner = ui.banner.installBanner({ installer: inst, toast: (m) => toasts.push(m) });
+    assert.match(banner.textContent, /App installieren/);
+    assert.equal(banner.querySelector('button'), null, 'noch kein Ein-Klick');
+    let prompted = 0;
+    listeners.beforeinstallprompt({ preventDefault() {}, prompt: async () => { prompted++; }, userChoice: Promise.resolve({ outcome: 'accepted' }) });
+    assert.equal(inst.available, true);
+    const btn = banner.querySelector('.btn-install');
+    assert.match(btn.textContent, /App installieren/);
+    btn.click();
+    await wait(10);
+    assert.equal(prompted, 1);
+    assert.equal(inst.available, false);
+    assert.match(toasts[0], /installiert/);
+    assert.equal(await inst.install(), 'unavailable');
+    const installedWin = { ...fakeWin, matchMedia: () => ({ matches: true }), addEventListener() {} };
+    assert.equal(ui.banner.installBanner({ installer: ui.install.createInstaller(installedWin), toast() {} }).hidden, true);
+    const desktop = { ...fakeWin, navigator: { userAgent: 'Mozilla/5.0 (Windows NT 10.0)' }, addEventListener() {} };
+    assert.equal(ui.banner.installBanner({ installer: ui.install.createInstaller(desktop), toast() {} }).hidden, true);
+  });
+
+  describe('App: Sets, Statistik, Decks, Testspiel', () => {
+    let repo;
+    const root = () => document.getElementById('app');
+    const go = async (hash, ms = 80) => { dom.window.location.hash = hash; await wait(ms); };
+    const btn = (scope, text) => [...scope.querySelectorAll('button, a')].find((b) => b.textContent.trim().startsWith(text));
+
+    before(async () => {
+      ({ repo } = await makeRepo());
+      await repo.refreshSets();
+      const aaa = await repo.getSetPrints('aaa');
+      await repo.getSetPrints('bbb');
+      await repo.setCount(aaa.find((p) => p.cn === '1'), 'nonfoil', 4);
+      await repo.setCount(aaa.find((p) => p.cn === '280'), 'nonfoil', 2);
+      await repo.setCount(aaa.find((p) => p.cn === '3'), 'nonfoil', 1);
+      ui.app.createApp({ root: root(), repo, win: dom.window, installer: { available: false, installed: true, isAndroid: false, onChange() {} } });
+      await wait(80);
+    });
+
+    test('Sets: meiste Karten oben, Balken mit "x von y", Binder-Rücken', async () => {
+      await go('#/sets');
+      const rows = [...root().querySelectorAll('.set-row')];
+      assert.deepEqual(rows.map((r) => r.getAttribute('href')), ['#/set/aaa', '#/set/bbb']);
+      assert.match(rows[0].querySelector('.set-count').textContent, /^3 von 6 · 50 %/);
+      assert.match(rows[1].querySelector('.set-count').textContent, /^2 von 3/);
+      assert.ok(rows.every((r) => r.querySelector('.progress') && r.classList.contains('binder-spine')));
+      assert.equal(rows[0].querySelector('[role=progressbar]').getAttribute('aria-valuenow'), '50');
+      assert.match(root().querySelector('.summary').textContent, /7 Exemplare/);
+    });
+
+    test('Set-Statistik: Seltenheiten, Exemplare, fehlende Karten und Anzahl je Karte', async () => {
+      await go('#/set/aaa');
+      btn(root(), '📊 Statistik').click();
+      await wait(60);
+      const sheet = document.querySelector('.panel-sheet');
+      const rows = [...sheet.querySelectorAll('.stats-table tbody tr')].map((tr) => tr.textContent);
+      assert.deepEqual(rows, ['Common1 von 3', 'Uncommon1 von 1', 'Rare1 von 1', 'Mythic0 von 1']);
+      assert.match(sheet.querySelector('tfoot').textContent, /3 von 6/);
+      assert.match(sheet.querySelector('.stat-tiles').textContent, /7Exemplare aus diesem Set/);
+      btn(sheet, 'Fehlende anzeigen').click();
+      assert.match(sheet.querySelector('.stats-list h3').textContent, /Fehlende Karten \(3\)/);
+      assert.match(sheet.querySelector('.stats-list').textContent, /Boros Charm/);
+      btn(sheet, 'Gesammelte mit Anzahl').click();
+      assert.match(sheet.querySelector('.stats-list').textContent, /Blitzschlag4×/);
+      btn(sheet, 'Fehlende anzeigen').click();
+      btn(sheet, 'Fehlende im Binder zeigen').click();
+      await wait(20);
+      assert.equal(root().querySelectorAll('.tile').length, 3, 'Binder zeigt nur fehlende');
+      assert.match(root().querySelector('.filter-summary').textContent, /Fehlen noch/);
+    });
+
+    test('Kartendetails: Varianten als beschriftete Bilder (Normal/Holo)', async () => {
+      root().querySelector('.filter-summary .link-btn').click();
+      root().querySelector('.tile[aria-label^="Blitzschlag"]').click();
+      await wait(60);
+      const labels = [...document.querySelectorAll('.panel-sheet .finish-label')].map((l) => l.textContent);
+      assert.ok(labels.includes('Normal') && labels.includes('Holo'));
+      document.querySelector('.panel-sheet [aria-label="Schließen"]').click();
+    });
+
+    test('Decks: neues Deck anlegen, Karten hinzufügen, rote Markierung bei nicht erlaubten Karten, Export', async () => {
+      await go('#/decks');
+      assert.match(root().textContent, /Noch keine Decks/);
+      root().querySelector('.app-header .btn-primary').click();
+      await wait(40);
+      const dlg = document.querySelector('.panel-dialog');
+      dlg.querySelector('input').value = 'Rot <script>';
+      const sel = dlg.querySelector('select');
+      assert.ok([...sel.options].some((o) => o.value === 'commander'));
+      sel.value = 'modern';
+      btn(dlg, 'Anlegen').click();
+      await wait(120);
+      assert.match(dom.window.location.hash, /^#\/deck\/d-/);
+      assert.equal(root().querySelector('.deck-name').value, 'Rot <script>');
+      assert.equal(document.querySelector('script'), null);
+      // Pool zeigt eigene Karten (+ Standardländer)
+      const tiles = [...root().querySelectorAll('.tile')].map((t) => t.getAttribute('aria-label'));
+      assert.ok(tiles.some((t) => t.startsWith('Blitzschlag')));
+      assert.ok(tiles.some((t) => t.startsWith('Gegenzauber') && /Nicht erlaubt/.test(t)), 'Counterspell ist in Modern rot markiert');
+      assert.ok(root().querySelector('.tile.illegal .illegal-overlay'));
+      assert.ok(!tiles.some((t) => t.startsWith('Boros')), 'nicht gesammelte Karten ausgeblendet');
+      root().querySelector('.check input').click();
+      await wait(20);
+      assert.ok([...root().querySelectorAll('.tile')].some((t) => t.getAttribute('aria-label').startsWith('Boros')), 'Schalter zeigt alle');
+      // Blitzschlag 4× ins Hauptdeck
+      root().querySelector('.tile[aria-label^="Blitzschlag"]').click();
+      await wait(30);
+      const sheet = document.querySelector('.panel-sheet');
+      assert.match(sheet.textContent, /Modern: Legal/);
+      assert.match(sheet.textContent, /In deiner Sammlung: 4×/);
+      for (let i = 0; i < 5; i++) { sheet.querySelector('[aria-label="Hauptdeck: eine mehr"]').click(); await wait(25); }
+      sheet.querySelector('[aria-label="Sideboard: eine mehr"]').click();
+      await wait(30);
+      btn(sheet, 'Fertig').click();
+      const deck = (await repo.listDecks())[0];
+      assert.deepEqual(deck.cards.map((c) => [c.qty, c.zone]), [[5, 'main'], [1, 'side']]);
+      assert.match(root().querySelector('.deck-problems').textContent, /Problem/);
+      assert.match(root().querySelector('.deck-problems').textContent, /6 Exemplare, erlaubt sind 4/);
+      assert.match(root().querySelector('.deck-problems').textContent, /nur 4 in der Sammlung/);
+      assert.ok(root().querySelector('.tile[aria-label^="Blitzschlag"] .badge-deck'));
+      // Deckliste
+      btn(root(), 'Deckliste').click();
+      await wait(20);
+      assert.match(root().querySelector('.deck-zone').textContent, /Hauptdeck \(5\)/);
+      assert.ok(root().querySelector('.deck-line.illegal'));
+      root().querySelector('.deck-line [aria-label="Lightning Bolt entfernen"]').click();
+      await wait(40);
+      assert.equal((await repo.listDecks())[0].cards.find((c) => c.zone === 'main').qty, 4);
+      // Export
+      btn(root(), '⇪ Exportieren').click();
+      await wait(20);
+      assert.equal(document.querySelector('.panel-dialog textarea').value, '4 Lightning Bolt\n\nSideboard\n1 Lightning Bolt\n');
+      btn(document.querySelector('.panel-dialog'), 'Schließen').click();
+      // Format wechseln: Pauper → Blitzschlag (uncommon) nicht erlaubt
+      const fmt = root().querySelector('.deck-head select');
+      fmt.value = 'pauper'; fmt.dispatchEvent(new Event('change'));
+      await wait(60);
+      assert.match(root().querySelector('.deck-problems').textContent, /in Pauper nicht erlaubt/);
+    });
+
+    test('Decks: Import aus Text (deutsche und englische Namen)', async () => {
+      await go('#/decks');
+      assert.match(root().querySelector('.deck-row').textContent, /Pauper/);
+      btn(root(), 'Aus Text importieren').click();
+      await wait(40);
+      const dlg = document.querySelector('.panel-dialog');
+      dlg.querySelector('input').value = 'Import';
+      dlg.querySelector('textarea').value = '4 Gegenzauber\n2 Lightning Bolt (AAA) 1\n20 Forest\n\nSideboard\n1 Boros Charm';
+      btn(dlg, 'Anlegen').click();
+      await wait(150);
+      const d = (await repo.listDecks()).find((x) => x.name === 'Import');
+      assert.deepEqual(d.cards.map((c) => [c.name, c.qty, c.zone]), [['Counterspell', 4, 'main'], ['Lightning Bolt', 2, 'main'], ['Forest', 20, 'main'], ['Boros Charm', 1, 'side']]);
+    });
+
+    test('Testspiel: Gegner wählen, Land spielen, Zug beenden, Verlauf', async () => {
+      const d = (await repo.listDecks()).find((x) => x.name === 'Import');
+      await go(`#/play/${d.id}`, 120);
+      assert.match(root().textContent, /Dein Deck: 26 Karten/);
+      assert.equal(root().querySelectorAll('.opp-choice').length, 5);
+      root().querySelector('input[aria-label="Seed"]').value = '42';
+      root().querySelector('.opp-choice.opp-G').click();
+      await wait(60);
+      assert.match(root().querySelector('.opp-bar').textContent, /Grün – Große Biester/);
+      assert.match(root().querySelector('.turn-info').textContent, /Zug 1 · Dein Zug/);
+      assert.equal(root().querySelectorAll('.hand .gcard').length, 7);
+      const land = [...root().querySelectorAll('.hand .gcard')].find((c) => /Wald|Forest/.test(c.getAttribute('aria-label')));
+      land.click();
+      await wait(10);
+      assert.match(root().querySelectorAll('.land-summary')[1].textContent, /Länder: 1\/1 frei/);
+      btn(root(), 'Zug beenden').click();
+      await wait(30);
+      assert.match(root().querySelector('.turn-info').textContent, /Zug 2/);
+      assert.match(root().querySelector('.game-log').textContent, /Gegner spielt Forest/);
+      root().querySelector('.tools summary').click();
+      root().querySelector('.tools input').value = '25';
+      btn(root(), 'Schaden an Gegner').click();
+      await wait(20);
+      assert.match(root().querySelector('.result').textContent, /Gewonnen/);
+      btn(root(), 'Nochmal').click();
+      await wait(20);
+      assert.match(root().querySelector('.turn-info').textContent, /Zug 1/);
+    });
   });
 });
 

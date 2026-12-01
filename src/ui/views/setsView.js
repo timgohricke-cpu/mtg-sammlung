@@ -1,12 +1,15 @@
-// Übersicht aller Papier-Sets mit Fortschritt und Massen-Download.
-import { h, clear, fill } from '../dom.js';
+// Sets-Modus: alle Papier-Sets als Binder-Rücken. Die Sets mit den meisten gesammelten Karten stehen oben,
+// jedes Set hat einen Balken mit "x von y". Dazu Massen-Download und Installationsknopf.
+import { h, fill } from '../dom.js';
 import { progressBar } from '../components/overlay.js';
-import { sanitizeSearch } from '../../core/security.js';
+import { installBanner } from '../components/installBanner.js';
+import { sanitizeSearch, safeImageUrl } from '../../core/security.js';
 import { SET_TYPE_LABEL } from '../../config.js';
 
 export function mount(container, ctx) {
   const { repo, bus, toast } = ctx;
   ctx.setTitle('Sets');
+  container.classList.add('binder-page');
   let query = '';
   let onlyLoaded = false;
   let abort = null;
@@ -19,6 +22,7 @@ export function mount(container, ctx) {
   const list = h('div', { class: 'set-list', role: 'list' });
 
   container.append(
+    installBanner(ctx),
     h('div', { class: 'toolbar' }, search, h('div', { class: 'row' }, loadedToggle, dlBtn)),
     dlStatus, summary, list);
 
@@ -36,7 +40,7 @@ export function mount(container, ctx) {
     if (missing === 0) { toast('Alle sichtbaren Sets sind schon geladen.'); return; }
     const ok = await ctx.confirm({
       title: 'Alle Sets herunterladen?',
-      text: `${missing} Sets werden nacheinander von Scryfall geladen. Das dauert einige Minuten und braucht je nach Umfang 50–150 MB Speicher. WLAN empfohlen. Du kannst jederzeit abbrechen.`,
+      text: `${missing} Sets werden nacheinander von Scryfall geladen (englische und deutsche Karten). Das dauert einige Minuten und braucht 100–250 MB Speicher. WLAN empfohlen. Du kannst jederzeit abbrechen.`,
       confirmLabel: 'Herunterladen',
     });
     if (!ok) return;
@@ -54,38 +58,39 @@ export function mount(container, ctx) {
     } finally {
       abort = null;
       dlBtn.textContent = 'Alle Sets herunterladen';
-      clear(dlStatus);
+      fill(dlStatus);
       render();
     }
   });
 
-  function row(set) {
-    const comp = repo.completionOf(set.code);
-    const meta = `${set.code.toUpperCase()} · ${set.released || 'ohne Datum'} · ${SET_TYPE_LABEL[set.type] || set.type} · ${set.count} Drucke`;
-    return h('a', { class: ['set-row', comp && 'loaded'], href: `#/set/${set.code}`, role: 'listitem' },
-      set.icon ? h('img', { class: 'set-icon', src: set.icon, alt: '', width: '28', height: '28', loading: 'lazy', referrerpolicy: 'no-referrer' }) : h('span', { class: 'set-icon' }),
+  function row({ set, progress }) {
+    const meta = `${set.code.toUpperCase()} · ${set.released || 'ohne Datum'} · ${SET_TYPE_LABEL[set.type] || set.type}`;
+    const icon = safeImageUrl(set.icon);
+    const spine = h('a', { class: ['set-row', 'binder-spine', !progress.estimated && 'loaded', progress.owned > 0 && 'has-cards'], href: `#/set/${set.code}`, role: 'listitem' },
+      icon ? h('img', { class: 'set-icon', src: icon, alt: '', width: '34', height: '34', loading: 'lazy', referrerpolicy: 'no-referrer' }) : h('span', { class: 'set-icon' }),
       h('div', { class: 'set-main' },
         h('span', { class: 'set-name', text: set.name }),
         h('span', { class: 'set-meta', text: meta }),
-        comp ? progressBar(comp.percent, `${set.name} Fortschritt`) : null),
-      h('span', { class: 'set-count', text: comp ? `${comp.owned}/${comp.total}` : 'laden' }));
+        progressBar(progress.percent, `${set.name}: ${progress.owned} von ${progress.total}`),
+        h('span', { class: 'set-count', text: `${progress.owned} von ${progress.total}${progress.estimated ? ' · noch nicht geladen' : ` · ${progress.percent} %`}` })));
+    return spine;
   }
 
   function render() {
-    const sets = repo.visibleSets().filter((s) =>
-      (!onlyLoaded || repo.isSetLoaded(s.code)) &&
-      (!query || s.name.toLowerCase().includes(query) || s.code.includes(query)));
-    const loaded = repo.visibleSets().filter((s) => repo.isSetLoaded(s.code)).length;
-    summary.textContent = `${repo.visibleSets().length} Sets · ${loaded} geladen · ${repo.collection.uniqueIdentities()} verschiedene Karten gesammelt`;
-    clear(list);
+    const all = repo.setsByProgress();
+    const rows = all.filter(({ set }) =>
+      (!onlyLoaded || repo.isSetLoaded(set.code)) &&
+      (!query || set.name.toLowerCase().includes(query) || set.code.includes(query)));
+    const loaded = all.filter(({ set }) => repo.isSetLoaded(set.code)).length;
+    summary.textContent = `${all.length} Sets · ${loaded} geladen · ${repo.collection.uniqueIdentities()} verschiedene Karten · ${repo.collection.totalCopies()} Exemplare`;
     const frag = document.createDocumentFragment();
-    for (const s of sets) frag.append(row(s));
-    list.append(frag);
-    if (sets.length === 0) list.append(h('p', { class: 'empty', text: repo.sets.length ? 'Kein Set gefunden.' : 'Noch keine Sets geladen.' }));
+    for (const r of rows) frag.append(row(r));
+    fill(list, frag);
+    if (rows.length === 0) list.append(h('p', { class: 'empty', text: repo.sets.length ? 'Kein Set gefunden.' : 'Noch keine Sets geladen.' }));
   }
 
   render();
   repo.refreshSets().then(render).catch((err) => toast(err.message || 'Sets konnten nicht geladen werden', { type: 'error' }));
-  const offs = [bus.on('collection', render), bus.on('settings', render), bus.on('sets', render)];
+  const offs = [bus.on('collection', render), bus.on('settings', render), bus.on('sets', render), bus.on('weekly-update', render)];
   return () => { offs.forEach((f) => f()); if (abort) abort.abort(); };
 }

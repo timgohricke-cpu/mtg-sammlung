@@ -11,7 +11,23 @@ export const STORES = Object.freeze({
   identities: { keyPath: 'identity' },
   collection: { keyPath: 'id', indexes: { identity: 'identity' } },
   packs: { keyPath: 'pid', autoIncrement: true },
+  decks: { keyPath: 'id' },
 });
+
+/** Welche Stores mit welcher Datenbankversion dazugekommen sind. */
+const STORES_BY_VERSION = {
+  1: ['meta', 'sets', 'cards', 'setStatus', 'identities', 'collection', 'packs'],
+  2: ['decks'],
+};
+
+function createStores(db, names) {
+  for (const name of names) {
+    const def = STORES[name];
+    if (db.objectStoreNames.contains(name)) continue;
+    const store = db.createObjectStore(name, { keyPath: def.keyPath, autoIncrement: !!def.autoIncrement });
+    for (const [idx, path] of Object.entries(def.indexes || {})) store.createIndex(idx, path, { unique: false });
+  }
+}
 
 /**
  * Datenbank-Migrationen. Index = Zielversion. Neue Version: DB_VERSION erhöhen und Schritt anhängen.
@@ -19,12 +35,8 @@ export const STORES = Object.freeze({
  */
 export const DB_MIGRATIONS = [
   null,
-  (db) => {
-    for (const [name, def] of Object.entries(STORES)) {
-      const store = db.createObjectStore(name, { keyPath: def.keyPath, autoIncrement: !!def.autoIncrement });
-      for (const [idx, path] of Object.entries(def.indexes || {})) store.createIndex(idx, path, { unique: false });
-    }
-  },
+  (db) => createStores(db, STORES_BY_VERSION[1]),
+  (db) => createStores(db, STORES_BY_VERSION[2]), // 2.0: Decks
 ];
 
 const req = (r) => new Promise((resolve, reject) => { r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error); });

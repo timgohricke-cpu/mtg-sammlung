@@ -33,9 +33,9 @@ export function tileState(group, collection, settings, contextSet = null) {
 
 export function renderTile(group, state, onOpen) {
   const name = state.name || group.name;
-  const label = `${name}${state.owned ? ', gesammelt' : ', fehlt'}`;
+  const label = `${name}${state.owned ? ', gesammelt' : ', fehlt'}${state.illegal ? ', ' + state.illegal : ''}`;
   const tile = h('button', {
-    class: ['tile', state.owned ? 'owned' : 'missing', state.foil && 'foil', state.placeholder && 'placeholder'],
+    class: ['tile', state.owned ? 'owned' : 'missing', state.foil && 'foil', state.placeholder && 'placeholder', state.illegal && 'illegal'],
     type: 'button', 'aria-label': label, dataset: { identity: group.identity },
   });
   if (state.placeholder || !state.img) {
@@ -46,8 +46,10 @@ export function renderTile(group, state, onOpen) {
     tile.append(h('img', { src: state.img, alt: name, loading: 'lazy', decoding: 'async', width: '146', height: '204', referrerpolicy: 'no-referrer' }));
     if (!state.owned) tile.append(h('div', { class: 'veil', 'aria-hidden': 'true' }));
   }
+  if (state.illegal) tile.append(h('div', { class: 'illegal-overlay', text: state.illegal }));
   const badges = h('div', { class: 'badges' });
-  if (state.owned) badges.append(h('span', { class: 'badge badge-ok', text: state.copies > 1 ? `✓ ${state.copies}` : '✓' }));
+  if (state.owned) badges.append(h('span', { class: 'badge badge-ok', text: `${state.copies}×`, title: `${state.copies} Exemplare (alle Varianten)` }));
+  if (state.deckQty) badges.append(h('span', { class: 'badge badge-deck', text: `im Deck ${state.deckQty}` }));
   if (state.special) badges.append(h('span', { class: 'badge badge-special', text: '★', title: 'Besondere Variante vorhanden' }));
   if (state.elsewhereSet) badges.append(h('span', { class: 'badge badge-else', text: state.elsewhereSet.toUpperCase(), title: 'In anderem Set gesammelt' }));
   tile.append(badges);

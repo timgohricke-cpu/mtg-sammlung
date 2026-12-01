@@ -1,7 +1,8 @@
 // Karten-Modus (wie die Sammlung in MTG Arena): alle Karten aus allen geladenen Sets – je Karte mit identischem
 // Regeltext genau eine Kachel – mit Filtern nach Farbe, Manawert, Typ, Seltenheit, Schlüsselwort, Set und Status.
 import { h, fill } from '../dom.js';
-import { filterBar } from '../components/filterBar.js';
+import { filterControl } from '../components/filterBar.js';
+import { binder } from '../components/binder.js';
 import { cardGrid, tileState } from '../components/cardGrid.js';
 import { applyCriteria, defaultCriteria } from '../../core/filters.js';
 
@@ -16,11 +17,12 @@ export function mount(container, ctx) {
 
   const info = h('div', { class: 'info-box' });
   const gridHost = h('div');
-  const bar = filterBar({
+  const bar = filterControl({
     criteria, showSetSort: true, sets: repo.visibleSets(),
     onChange: (c) => { criteria = c; remembered = c; renderGrid(); },
   });
-  container.append(info, bar.el, gridHost);
+  ctx.setActions(bar.button);
+  container.append(info, binder({ title: 'Alle Karten' }, bar.summary, gridHost));
 
   function renderInfo() {
     const visible = repo.visibleSets();

@@ -68,6 +68,10 @@ export function slimCard(raw) {
     booster: raw.booster === true,
     layout: str(raw.layout, 30),
     keywords: strArr(raw.keywords, 20),
+    power: str(raw.power ?? (faces[0] && faces[0].power), 6),
+    toughness: str(raw.toughness ?? (faces[0] && faces[0].toughness), 6),
+    producedMana: strArr(raw.produced_mana, 6).filter((c) => /^[WUBRGC]$/.test(c)),
+    legalities: legalities(raw.legalities),
     artist: str(raw.artist, 120),
     img: front,
     imgBack: back,
@@ -77,6 +81,18 @@ export function slimCard(raw) {
       usd: num(p.usd), usdFoil: num(p.usd_foil), usdEtched: num(p.usd_etched),
     },
   };
+}
+
+const LEGALITY_VALUES = new Set(['legal', 'not_legal', 'banned', 'restricted']);
+
+/** Format-Legalitäten von Scryfall (z. B. { standard: 'legal', modern: 'banned' }). Nur gültige Werte. */
+function legalities(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const [fmt, v] of Object.entries(raw).slice(0, 40)) {
+    if (/^[a-z]{2,20}$/.test(fmt) && LEGALITY_VALUES.has(v)) out[fmt] = v;
+  }
+  return out;
 }
 
 const UNUSABLE_IMAGE = new Set(['missing', 'placeholder']);
@@ -136,6 +152,7 @@ export function slimSet(raw) {
     type: str(raw.set_type, 30),
     released: str(raw.released_at, 10),
     count,
+    printedSize: num(raw.printed_size) || null,
     parent: isSetCode(raw.parent_set_code) ? raw.parent_set_code : null,
     icon: safeImageUrl(raw.icon_svg_uri),
   };

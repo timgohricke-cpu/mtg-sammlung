@@ -26,7 +26,13 @@ spielen und nicht in Sammelbüchern suchen: Die App ist das Verzeichnis, die Kar
 7. **Filter/Sortierung** funktionieren im Set und über alle Sets: fehlend, nur Standard, fehlend oder nur Standard, gesammelt, mit Variante. Dazu Farbe, Seltenheit, Typ, Textsuche und mehrere Sortierungen.
 8. **Zwei Modi:** Der Sets-Modus (Set-Liste → Set) und der Karten-Modus (alle Karten mit Filtern wie in MTG Arena: Farben mit Modus enthält/genau/höchstens, Manawert 0–7+, Kartentyp inkl. Legendär, Seltenheit, Schlüsselwörter, Sets, Status, Suche, Sortierung).
 9. **Deutsch zuerst:** Kartenname, Typzeile, Text und Bild auf Deutsch. Gibt es keine deutsche Version, wird Englisch gezeigt. Gezählt wird über die englischen Drucke (deutsche Daten hängen per Set und Sammlernummer daran, `core/i18n.js`, `attachLocalized`). Die ganze Oberfläche ist deutsch.
-10. **Booster-Modus:** schnelles Erfassen per Sammlernummer oder Name, Tagesziel (Standard 4, „langsam aufbauen“).
+10. **Ansichten:** zuerst immer alle Karten, der Filter liegt als Knopf oben rechts (Filterblatt: Suche, Kartentyp als Klickauswahl, Farben, Manawert, Seltenheit, Status, Schlüsselwörter, Sets, Sortierung). Karten liegen in Binder-Optik, in der Set-Ansicht mit Set-Logo. Varianten erscheinen als Bildergalerie mit Beschriftung (Normal/Holo/Etched …).
+11. **Set-Liste & Statistik:** Sets mit den meisten gesammelten Karten oben, Balken „x von y“. Die Statistik zeigt je Seltenheit gesammelt/gesamt (jede Karte einmal pro Set), Exemplare insgesamt (Variante egal) und die fehlenden Karten.
+12. **Deckbau:** nur aus eigenen Karten (umschaltbar), Regeln der Papierformate (`core/formats.js`), Bannliste von Scryfall hat Vorrang vor gespeicherten Legalitäten, nicht erlaubte Karten mit rotem Overlay. Decks speichern/bearbeiten, Export im klassischen Format („4 Name“, Leerzeile, „Sideboard“).
+13. **Testspiel:** fünf feste Gegner (einer je Farbe), immer gleiche Abfolge, nur Länder und Kreaturen, keine zielenden Zauber. Vereinfachte, deterministische Engine (`core/game.js`): gleicher Seed + gleiche Aktionen = gleicher Verlauf.
+14. **Wöchentliches Update** (`runWeeklyUpdate`): neue Sets mit Bildern, Bannlisten, Legalitäten, Preise, in Etappen.
+15. **Android zuerst:** „App installieren“-Knopf; das App-Icon ist ein eigenes Motiv in Mythic-Orange (das Magic-Logo ist eine Marke von Wizards of the Coast und wird nicht verwendet).
+16. **Booster-Modus:** schnelles Erfassen per Sammlernummer oder Name, Tagesziel (Standard 4, „langsam aufbauen“).
 
 ## Technische Regeln
 

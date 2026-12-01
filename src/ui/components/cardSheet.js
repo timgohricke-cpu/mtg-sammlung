@@ -107,15 +107,18 @@ export function openCardSheet(ctx, { group, contextSet = null }) {
           const ownedHere = list.some((p) => ['nonfoil', 'foil', 'etched'].some((f) => repo.collection.count(p.id, f) > 0));
           const rows = variants.map((v) => {
             const owned = repo.collection.count(v.print.id, v.finish) > 0;
-            const thumb = h('button', { class: ['thumb', owned ? 'owned' : 'missing', v.finish !== 'nonfoil' && 'foil'], type: 'button', 'aria-label': `${v.label} ansehen` },
-              localized(v.print, lang).img ? h('img', { src: localized(v.print, lang).img.s, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' }) : h('span', { text: '?' }),
-              owned ? null : h('div', { class: 'veil', 'aria-hidden': 'true' }));
+            const img = localized(v.print, lang).img;
+            const finishTag = v.finish === 'nonfoil' ? 'Normal' : v.finish === 'etched' ? 'Etched' : 'Holo';
+            const thumb = h('button', { class: ['thumb', owned ? 'owned' : 'missing', v.finish !== 'nonfoil' && 'foil'], type: 'button', 'aria-label': `${v.label}${v.tags.length ? ' ' + v.tags.join(' ') : ''} ansehen` },
+              img ? h('img', { src: img.n || img.s, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' }) : h('span', { text: '?' }),
+              owned ? null : h('div', { class: 'veil', 'aria-hidden': 'true' }),
+              h('span', { class: ['finish-label', `fl-${v.finish}`], text: finishTag }));
             thumb.addEventListener('click', () => showVariant(v.print, v.finish));
-            return h('div', { class: ['variant', owned && 'owned', v.isStandardVariant && 'standard'] },
+            return h('div', { class: ['variant-card', owned && 'owned', v.isStandardVariant && 'standard'] },
               thumb,
               h('div', { class: 'variant-info' },
-                h('strong', { text: v.isStandardVariant ? `${v.label} (Standard)` : v.label }),
-                h('span', { class: 'tags', text: [...v.tags, `#${v.print.cn}`, v.print.rarity, lang === 'de' && !v.print.de ? 'nur Englisch' : null].filter(Boolean).join(' · ') }),
+                h('strong', { text: v.isStandardVariant ? `${v.label} · Standard` : [v.tags[0], v.label].filter(Boolean).join(' · ') }),
+                h('span', { class: 'tags', text: [...v.tags.slice(v.isStandardVariant ? 0 : 1), `#${v.print.cn}`, lang === 'de' && !v.print.de ? 'nur Englisch' : null].filter(Boolean).join(' · ') }),
                 h('span', { class: 'price', text: formatPrice(v.price) })),
               stepper(v, () => { renderSections(); if (selected) showVariant(selected.print, selected.finish); }));
           });
@@ -123,7 +126,7 @@ export function openCardSheet(ctx, { group, contextSet = null }) {
             h('h3', { class: 'set-section-title' },
               h('span', { text: `${list[0].setName || code.toUpperCase()} (${code.toUpperCase()})` }),
               ownedHere ? h('span', { class: 'badge badge-ok', text: '✓ hier' }) : null),
-            rows));
+            h('div', { class: 'variant-grid' }, rows)));
         }
       }
 

@@ -19,6 +19,15 @@ fehlende Karten ausgegraut, Varianten per Antippen, Fortschritt je Set und über
 | Zwei Modi | **Sets-Modus** (Set-Liste mit Fortschritt) und **Karten-Modus** (alle Karten wie die Sammlung in MTG Arena). Unten in der Navigation umschaltbar, der Startmodus ist einstellbar. |
 | Filter wie in MTG Arena | Farben als Mana-Symbole (enthält / genau / höchstens), Manawert 0–7+, Kartentyp (inkl. Legendär und Standardland), Seltenheit, Schlüsselwörter, Sets und Sammlungsstatus, dazu Textsuche und Sortierung |
 | Alles auf Deutsch | Kartenname, Typzeile, Regeltext und Bild auf Deutsch. Gibt es keine deutsche Version, wird automatisch Englisch gezeigt. Auf Wunsch zeigt die Karte zusätzlich den englischen Originaltext, die Sprache ist in den Einstellungen umschaltbar. |
+| Filter oben rechts, Ansicht zeigt zuerst alle Karten | Knopf „Filter“ in der Kopfzeile öffnet das Filterblatt: Kartentyp als Klickauswahl ganz oben |
+| Varianten mit Bildern und Beschriftung | Galerie im Kartenblatt: jedes Bild mit „Normal“, „Holo“ oder „Etched“ beschriftet, dazu Showcase/Borderless usw. |
+| Sets nach Gesammeltem sortiert, Balken „x von y“ | Set-Liste als Binder-Rücken, meiste Karten oben |
+| Set-Statistik | Je Seltenheit gesammelt/gesamt (jede Karte einmal), Exemplare insgesamt, fehlende Karten, Anzahl je Karte |
+| Binder-Hintergrund, Set-Logo | Karten liegen in einem mitscrollenden Sammelordner, in der Set-Ansicht mit Set-Logo |
+| Deckbau mit Formaten und Banns | Decks aus eigenen Karten, Regeln je Format, Bannlisten, rotes Overlay, Speichern/Bearbeiten, Export im klassischen Format |
+| Testmodus | Eigenes Deck gegen feste Gegner (je Farbe einer), reproduzierbar, ohne zielende Zauber |
+| Wöchentliche Updates | Neue Sets mit Bildern, Bannlisten, Legalitäten, Preise – automatisch beim Öffnen, wenn eine Woche vergangen ist |
+| Android-App per Klick | „App installieren“-Knopf (Chrome), eigenes Icon in Mythic-Orange |
 | 2–4 Booster am Tag, langsam aufbauen | „Booster öffnen“: Karten per Sammlernummer oder Name schnell erfassen, Tagesziel und Hinweis bei Erreichen |
 
 Außerdem kann man die Sammlung als JSON exportieren und importieren (mit Prüfsumme), sie funktioniert offline,
@@ -61,6 +70,10 @@ src/
     filters.js        Register für Status-Filter, Kategorien und Sortierungen
     schema.js         Export/Import mit Prüfsumme, Validierung und Migrationen
     events.js         Event-Bus
+    formats.js        Formate, Deckregeln, Legalität (Bannliste vor Kartendaten), Deck-Export/-Import
+    decks.js          Deck-Datenmodell (anlegen, ändern, bereinigen)
+    game.js           Testspiel-Engine (deterministisch)
+    opponents.js      Die fünf festen Testgegner
     i18n.js           Deutsch/Englisch-Auswahl je Druck, deutsche Schlüsselwörter
   data/
     scryfall.js       API-Client (Rate-Limit, Timeout, Retries, Größenlimit)
@@ -69,8 +82,9 @@ src/
   ui/
     dom.js            sicherer Element-Baukasten (kein innerHTML)
     app.js            Router + Navigation (registerRoute)
-    components/       overlay (Sheet/Dialog/Toast), filterBar (Arena-Filter + Filterblatt), symbols (Mana-Symbole), cardGrid, cardSheet
-    views/            setsView + setView (Sets-Modus), cardsView (Karten-Modus), packView, settingsView
+    install.js        „App installieren“ (beforeinstallprompt)
+    components/       overlay, filterBar (Filter oben rechts), symbols, cardGrid, cardSheet (Varianten-Galerie), binder, setStats, installBanner
+    views/            setsView + setView (Sets-Modus), cardsView (Karten-Modus), decksView + deckView (Deckbau), playView (Testspiel), packView, settingsView
 tests/app.test.mjs    alle Tests
 tools/serve.mjs       lokaler Server mit Sicherheits-Headern
 _headers              Sicherheits-Header für Netlify/Cloudflare Pages
@@ -83,6 +97,8 @@ _headers              Sicherheits-Header für Netlify/Cloudflare Pages
 - **Neues Feld aus Scryfall:** In `core/model.js` → `slimCard` aufnehmen (Typ prüfen, Länge begrenzen) und `CARD_DATA_VERSION` in `config.js` erhöhen. Bereits geladene Sets werden dann beim Öffnen automatisch neu geladen, die Sammlung bleibt erhalten.
 - **Weitere Sprache:** In `data/scryfall.js` → `fetchGerman` als Vorlage nehmen (`lang:xx`), per `attachLocalized(prints, list, 'xx')` anhängen und `core/i18n.js` erweitern.
 - **Deutsche Schlüsselwörter ergänzen:** `KEYWORD_DE` in `core/i18n.js`.
+- **Neues Format / geänderte Deckregeln:** `FORMATS` in `core/formats.js`. Formate, die Scryfall neu einführt, erscheinen automatisch mit Standardregeln (60 Karten, 4 Kopien, 15 Sideboard). Banns kommen wöchentlich von Scryfall.
+- **Neuer Testgegner:** Eintrag in `OPPONENTS` (`core/opponents.js`), nur Länder und Kreaturen ohne zielende Fähigkeiten.
 - **Datenbank ändern:** `DB_VERSION` in `config.js` erhöhen und einen Schritt an `DB_MIGRATIONS` in `data/storage.js` anhängen.
 - **Backup-Format ändern:** `EXPORT_SCHEMA_VERSION` erhöhen und in `core/schema.js` eine Migration von der Vorversion ergänzen.
 - **Jede Auslieferung:** `APP_VERSION` (config.js) und `VERSION` (sw.js) gemeinsam erhöhen. Neue Dateien in die `SHELL`-Liste von `sw.js` eintragen; ein Test prüft beides. Danach `CHANGELOG.md` ergänzen.

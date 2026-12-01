@@ -1,10 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="112" fill="#1b1530"/>
-  <rect x="150" y="120" width="190" height="270" rx="18" fill="#3d3463" transform="rotate(-12 245 255)"/>
-  <rect x="172" y="112" width="190" height="270" rx="18" fill="#8f5cf0" transform="rotate(6 267 247)"/>
-  <rect x="190" y="138" width="154" height="122" rx="8" fill="#1b1530" opacity=".55" transform="rotate(6 267 247)"/>
-  <g transform="translate(256 410)">
-    <circle cx="-88" cy="0" r="20" fill="#f4ecc9"/><circle cx="-44" cy="0" r="20" fill="#3f8fe0"/>
-    <circle cx="0" cy="0" r="20" fill="#5a4c66"/><circle cx="44" cy="0" r="20" fill="#e0533a"/><circle cx="88" cy="0" r="20" fill="#3aa864"/>
-  </g>
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffc85a"/><stop offset=".55" stop-color="#f27a1f"/><stop offset="1" stop-color="#c93a12"/></linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="#1a1222"/>
+  <polygon points="256,72 404,196 256,440 108,196" fill="url(#g)"/>
+  <polygon points="256,72 324,196 256,440 188,196" fill="#ffd98a" opacity=".55"/>
+  <polygon points="108,196 404,196 256,236" fill="#fff3d6" opacity=".35"/>
+  <polygon points="256,72 404,196 324,196" fill="#fff" opacity=".18"/>
 </svg>

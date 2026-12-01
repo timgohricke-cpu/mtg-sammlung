@@ -5,6 +5,10 @@ import { createScryfallClient } from './data/scryfall.js';
 import { Repository } from './data/repository.js';
 import { createApp } from './ui/app.js';
 import { toast } from './ui/components/overlay.js';
+import { createInstaller } from './ui/install.js';
+
+// Früh anlegen, damit das Installationsangebot des Browsers nicht verpasst wird.
+const installer = createInstaller(window);
 
 async function boot() {
   const root = document.getElementById('app');
@@ -17,7 +21,15 @@ async function boot() {
 
   const { adapter, persistent } = await openStorage();
   const repo = await new Repository({ storage: adapter, api: createScryfallClient() }).init();
-  createApp({ root, repo });
+  createApp({ root, repo, installer });
+
+  // Wöchentliches Update im Hintergrund (Sets, Bannlisten, Legalitäten, Bilder), wenn online.
+  setTimeout(() => {
+    if (!navigator.onLine) return;
+    repo.runWeeklyUpdate().then((r) => {
+      if (r && !r.skipped && (r.newSets.length || r.refreshed)) toast(`Wochen-Update: ${r.newSets.length} neue Sets, ${r.refreshed} Sets aktualisiert, Bannlisten geladen.`);
+    }).catch((err) => console.warn('Wochen-Update fehlgeschlagen', err));
+  }, 4000);
 
   if (!persistent) toast('Privater Modus: Deine Sammlung wird beim Schließen nicht gespeichert.', { type: 'error', duration: 8000 });
   window.addEventListener('offline', () => toast('Offline – bereits geladene Sets funktionieren weiter.'));

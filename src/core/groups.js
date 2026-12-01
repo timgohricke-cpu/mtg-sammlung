@@ -47,6 +47,8 @@ function miniPrint(p) {
     rarity: p.rarity, released: p.released, colors: p.colors, typeLine: p.typeLine, cmc: p.cmc,
     oracleText: p.oracleText, manaCost: p.manaCost, finishes: p.finishes, img: p.img, prices: p.prices, isStandard: !!p.isStandard,
     artist: p.artist, scryfallUri: p.scryfallUri, keywords: p.keywords || [], de: p.de || null,
+    colorIdentity: p.colorIdentity || [], power: p.power || '', toughness: p.toughness || '',
+    producedMana: p.producedMana || [], legalities: p.legalities || {}, layout: p.layout || '',
   };
 }
 

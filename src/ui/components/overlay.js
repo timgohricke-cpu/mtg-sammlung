@@ -5,7 +5,7 @@ let overlayRoot = null;
 const stack = [];
 
 function root() {
-  if (!overlayRoot || !overlayRoot.isConnected) {
+  if (!overlayRoot || !overlayRoot.isConnected || overlayRoot.ownerDocument !== document) {
     overlayRoot = h('div', { id: 'overlay-root' });
     document.body.append(overlayRoot);
   }
@@ -78,7 +78,7 @@ export function confirmDialog({ title, text, confirmLabel = 'OK', cancelLabel = 
 let toastHost = null;
 /** Kurze Meldung unten am Bildschirm, optional mit Aktion. */
 export function toast(message, { action = null, type = 'info', duration = 3500 } = {}) {
-  if (!toastHost || !toastHost.isConnected) {
+  if (!toastHost || !toastHost.isConnected || toastHost.ownerDocument !== document) {
     toastHost = h('div', { class: 'toast-host', role: 'status', 'aria-live': 'polite' });
     document.body.append(toastHost);
   }

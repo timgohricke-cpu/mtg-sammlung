@@ -7,8 +7,13 @@ import { buildExport, parseImport } from '../core/schema.js';
 import { isSetCode, isUuid } from '../core/security.js';
 import { printScore, standardFinish } from '../core/variants.js';
 import { createBus } from '../core/events.js';
+import { sanitizeDeck } from '../core/decks.js';
+import { FORMATS, DIGITAL_FORMATS } from '../core/formats.js';
 
 const SETS_MAX_AGE_MS = 3 * 24 * 3600 * 1000;
+export const WEEK_MS = 7 * 24 * 3600 * 1000;
+/** Höchstens so viele veraltete Sets werden pro Wochen-Update im Hintergrund neu geladen (Rest beim nächsten Start). */
+const STALE_SETS_PER_RUN = 40;
 const PRINT_CACHE_SIZE = 6;
 
 export function localDate(now = new Date()) {
@@ -72,6 +77,58 @@ export class Repository {
   getSet(code) { return this.sets.find((s) => s.code === code) || null; }
   /** Geladen und auf aktuellem Datenstand (ältere Caches werden beim Öffnen automatisch neu geladen). */
   isSetLoaded(code) { const st = this.setStatus.get(code); return !!st && st.v === CARD_DATA_VERSION; }
+
+  /**
+   * Fortschritt für die Set-Liste – auch für noch nicht geladene Sets (dann geschätzt aus den eigenen
+   * Karten dieses Sets und der Set-Größe laut Scryfall).
+   */
+  progressOf(code, bySet = null) {
+    const exact = this.completionOf(code);
+    if (exact) return { ...exact, estimated: false };
+    const set = this.getSet(code);
+    const ids = bySet ? (bySet.get(code) || new Set()) : new Set(this.collection.toArray().filter((e) => e.set === code).map((e) => e.identity));
+    const total = set ? (set.printedSize || set.count) : 0;
+    const owned = Math.min(ids.size, total || ids.size);
+    return { owned, total, percent: total ? Math.round((owned / total) * 1000) / 10 : 0, estimated: true };
+  }
+
+  /** Sets sortiert: die mit den meisten gesammelten Karten oben, danach die neuesten. */
+  setsByProgress() {
+    const bySet = new Map();
+    for (const e of this.collection.toArray()) {
+      if (!bySet.has(e.set)) bySet.set(e.set, new Set());
+      bySet.get(e.set).add(e.identity);
+    }
+    return this.visibleSets()
+      .map((s) => ({ set: s, progress: this.progressOf(s.code, bySet) }))
+      .sort((a, b) => b.progress.owned - a.progress.owned || b.progress.percent - a.progress.percent
+        || (b.set.released || '').localeCompare(a.set.released || ''));
+  }
+
+  /** Statistik eines geladenen Sets: je Seltenheit gesammelt/gesamt (jede Karte einmal), Exemplare, fehlende Karten. */
+  async setStats(code) {
+    const prints = await this.getSetPrints(code);
+    const groups = buildGroups(prints, 'set');
+    const byRarity = {};
+    let copies = 0;
+    const missing = [];
+    const owned = [];
+    for (const g of groups) {
+      const r = g.rarity || 'common';
+      byRarity[r] = byRarity[r] || { owned: 0, total: 0 };
+      byRarity[r].total++;
+      const slot = this.collection.identityIndex().get(g.identity);
+      if (slot) {
+        byRarity[r].owned++;
+        const here = slot.entries.filter((e) => e.set === code).reduce((sum, e) => sum + e.counts.nonfoil + e.counts.foil + e.counts.etched, 0);
+        copies += here;
+        owned.push({ group: g, copies: slot.total, copiesHere: here });
+      } else {
+        missing.push(g);
+      }
+    }
+    return { groups, byRarity, copies, missing, owned, total: groups.length, ownedCount: owned.length };
+  }
 
   completionOf(code) {
     const st = this.setStatus.get(code);
@@ -212,10 +269,136 @@ export class Repository {
     return (await this.storage.getAll('packs')).filter((p) => p.date === date);
   }
 
+  // ---------- Decks ----------
+  async listDecks() {
+    return (await this.storage.getAll('decks')).sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+
+  async getDeck(id) {
+    return sanitizeDeck(await this.storage.get('decks', id));
+  }
+
+  async saveDeck(deck) {
+    const clean = sanitizeDeck({ ...deck, updatedAt: this.now() });
+    if (!clean) throw new Error('Ungültiges Deck');
+    await this.storage.put('decks', clean);
+    this.bus.emit('decks', clean.id);
+    return clean;
+  }
+
+  async deleteDeck(id) {
+    await this.storage.delete('decks', id);
+    this.bus.emit('decks', id);
+  }
+
+  /** Anzahl Exemplare einer Karte in der Sammlung (alle Varianten und Sets zusammen). */
+  ownedCopies(identity) {
+    const slot = this.collection.identityIndex().get(identity);
+    return slot ? slot.total : 0;
+  }
+
+  /** Karten-Lookup (Identität → Zusammenfassung) für Deckprüfung und Export. */
+  async cardLookup() {
+    return new Map((await this.getAllSummaries()).map((s) => [s.identity, flattenSummary(s)]));
+  }
+
+  /** Sucht eine Karte per Name (englisch oder deutsch) in den geladenen Daten, sonst bei Scryfall. */
+  async findCardByName(name, { online = true } = {}) {
+    const q = String(name || '').trim().toLowerCase();
+    if (!q) return null;
+    const front = (n) => String(n || '').toLowerCase();
+    const all = await this.getAllSummaries();
+    const hit = all.find((s) => front(s.name) === q || front(s.name).split(' // ')[0] === q || front(s.standard.de && s.standard.de.name) === q);
+    if (hit) return flattenSummary(hit);
+    if (!online || !this.api.fetchNamed) return null;
+    const cache = (await this.storage.get('meta', 'namedCards')) || { key: 'namedCards', value: {} };
+    if (cache.value[q]) return cache.value[q];
+    const card = await this.api.fetchNamed(String(name).trim());
+    if (!card) return null;
+    const flat = flattenSummary(summarize(buildGroups([{ ...card, isStandard: true }], 'set')[0]));
+    cache.value[q] = flat;
+    await this.storage.put('meta', cache);
+    return flat;
+  }
+
+  /** Alle Formate, die in den geladenen Karten vorkommen (neue Formate erscheinen so automatisch). */
+  async knownFormats() {
+    const keys = new Set(Object.keys(FORMATS));
+    for (const s of await this.getAllSummaries()) for (const k of Object.keys(s.standard.legalities || {})) if (!DIGITAL_FORMATS.has(k)) keys.add(k);
+    return [...keys];
+  }
+
+  // ---------- Bannlisten & wöchentliches Update ----------
+  async getBanlist() {
+    const m = await this.storage.get('meta', 'banlist');
+    return m ? m.value : null;
+  }
+
+  async refreshBanlists({ signal, formats = null } = {}) {
+    const list = { fetchedAt: this.now(), formats: {} };
+    const keys = formats || Object.keys(FORMATS).filter((f) => !FORMATS[f].noLegality);
+    for (const f of keys) {
+      if (signal && signal.aborted) break;
+      try { list.formats[f] = await this.api.fetchBanlist(f, { signal }); } catch (err) { if (signal && signal.aborted) break; }
+    }
+    if (Object.keys(list.formats).length) {
+      await this.storage.put('meta', { key: 'banlist', value: list });
+      this.bus.emit('banlist', list);
+    }
+    return list;
+  }
+
+  async lastUpdate() {
+    const m = await this.storage.get('meta', 'weeklyUpdateAt');
+    return m ? m.value : 0;
+  }
+
+  /** Ist das wöchentliche Update fällig? */
+  async updateDue() {
+    return this.settings.autoUpdate !== false && this.now() - (await this.lastUpdate()) >= WEEK_MS;
+  }
+
+  /**
+   * Wöchentliches Update: Set-Liste (neue Sets), Bannlisten, neue Sets herunterladen (falls man schon Sets geladen hat)
+   * und veraltete Sets neu laden (Legalitäten, Bilder, Preise, deutsche Daten). Läuft in Etappen.
+   */
+  async runWeeklyUpdate({ signal, onProgress, force = false } = {}) {
+    if (!force && !(await this.updateDue())) return { skipped: true };
+    const report = { newSets: [], refreshed: 0, banlists: 0, failed: [] };
+    const step = (text, done = 0, total = 0) => onProgress && onProgress({ text, done, total });
+    const before = new Set(this.sets.map((s) => s.code));
+    step('Set-Liste wird aktualisiert…');
+    await this.refreshSets({ force: true, signal });
+    const anyLoaded = this.visibleSets().some((s) => this.setStatus.has(s.code));
+    report.newSets = this.visibleSets().filter((s) => !before.has(s.code) && before.size > 0).map((s) => s.code);
+    step('Bannlisten werden geladen…');
+    const bl = await this.refreshBanlists({ signal });
+    report.banlists = Object.keys(bl.formats).length;
+    const stale = anyLoaded ? this.visibleSets().filter((s) => {
+      const st = this.setStatus.get(s.code);
+      return report.newSets.includes(s.code) || (st && (st.v !== CARD_DATA_VERSION || this.now() - st.loadedAt >= WEEK_MS));
+    }).sort((a, b) => (this.setStatus.get(a.code)?.loadedAt || 0) - (this.setStatus.get(b.code)?.loadedAt || 0))
+      .slice(0, STALE_SETS_PER_RUN) : [];
+    let done = 0;
+    for (const s of stale) {
+      if (signal && signal.aborted) break;
+      step(`Aktualisiere ${s.name}…`, done, stale.length);
+      try { await this.getSetPrints(s.code, { force: true, signal }); report.refreshed++; } catch { if (signal && signal.aborted) break; report.failed.push(s.code); }
+      done++;
+    }
+    const remaining = anyLoaded ? this.visibleSets().filter((s) => { const st = this.setStatus.get(s.code); return st && this.now() - st.loadedAt >= WEEK_MS; }).length : 0;
+    if (!(signal && signal.aborted) && remaining === 0) await this.storage.put('meta', { key: 'weeklyUpdateAt', value: this.now() });
+    report.remaining = remaining;
+    step('Fertig', stale.length, stale.length);
+    this.bus.emit('weekly-update', report);
+    return report;
+  }
+
   // ---------- Backup ----------
   async exportJson() {
     const packs = (await this.storage.getAll('packs')).map(({ pid, ...rest }) => rest);
-    const doc = await buildExport({ entries: this.collection.toArray(), packs, settings: this.settings }, new Date(this.now()));
+    const decks = await this.storage.getAll('decks');
+    const doc = await buildExport({ entries: this.collection.toArray(), packs, settings: this.settings, decks }, new Date(this.now()));
     return JSON.stringify(doc, null, 1);
   }
 
@@ -223,10 +406,11 @@ export class Repository {
   async importJson(text, mode = 'merge') {
     const result = await parseImport(text);
     if (!result.ok) return result;
-    const { entries, packs, settings } = result.data;
+    const { entries, packs, settings, decks = [] } = result.data;
     if (mode === 'replace') {
       await this.storage.clear('collection');
       await this.storage.clear('packs');
+      await this.storage.clear('decks');
       this.collection = new Collection();
     }
     const merged = [];
@@ -243,6 +427,8 @@ export class Repository {
     this.collection._index = null;
     await this.storage.putMany('collection', merged);
     await this.storage.putMany('packs', packs);
+    await this.storage.putMany('decks', decks);
+    if (decks.length) this.bus.emit('decks', null);
     if (mode === 'replace') await this.updateSettings(settings);
     this.bus.emit('collection', null);
     return result;
@@ -263,10 +449,23 @@ export class Repository {
     await this.clearCache();
     await this.storage.clear('collection');
     await this.storage.clear('packs');
+    await this.storage.clear('decks');
     await this.storage.clear('meta');
     this.collection = new Collection();
     this.settings = { ...DEFAULT_SETTINGS };
     this.bus.emit('collection', null);
     this.bus.emit('settings', this.settings);
   }
+}
+
+/** Zusammenfassung → flaches Kartenobjekt (für Decks, Formate, Spiel). */
+export function flattenSummary(s) {
+  const st = s.standard || {};
+  return {
+    identity: s.identity, oracleId: st.oracleId || null, name: s.name, typeLine: s.typeLine || st.typeLine || '',
+    oracleText: st.oracleText || '', manaCost: st.manaCost || '', cmc: s.cmc || 0, colors: s.colors || [],
+    colorIdentity: st.colorIdentity || [], rarity: s.rarity, legalities: st.legalities || {}, keywords: s.keywords || [],
+    power: st.power || '', toughness: st.toughness || '', producedMana: st.producedMana || [], img: st.img || null,
+    de: st.de || null, standard: st, sets: s.sets || [],
+  };
 }

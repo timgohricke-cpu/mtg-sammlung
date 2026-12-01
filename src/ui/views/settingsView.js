@@ -1,5 +1,7 @@
 // Einstellungen, Sicherung (Export/Import), Speicher und Datenschutz.
-import { h } from '../dom.js';
+import { h, fill } from '../dom.js';
+import { installBanner } from '../components/installBanner.js';
+import { progressBar } from '../components/overlay.js';
 import { APP_VERSION, LIMITS, SET_TYPE_LABEL } from '../../config.js';
 import { clampInt } from '../../core/security.js';
 
@@ -102,7 +104,35 @@ export function mount(container, ctx) {
     ctx.navigate('#/sets');
   });
 
+  // --- Wöchentliches Update ---
+  const updInfo = h('p', { class: 'muted small' });
+  const updProgress = h('div', { class: 'dl-status', 'aria-live': 'polite' });
+  const renderUpd = async () => {
+    const at = await repo.lastUpdate();
+    const bl = await repo.getBanlist();
+    updInfo.textContent = `Letztes Wochen-Update: ${at ? new Date(at).toLocaleString('de-DE') : 'noch nie'} · Bannlisten: ${bl ? new Date(bl.fetchedAt).toLocaleDateString('de-DE') + ` (${Object.keys(bl.formats).length} Formate)` : 'noch nicht geladen'}`;
+  };
+  const autoBox = h('input', { type: 'checkbox', checked: s.autoUpdate !== false });
+  autoBox.addEventListener('change', () => repo.updateSettings({ autoUpdate: autoBox.checked }));
+  const updBtn = h('button', { class: 'btn btn-primary', type: 'button', text: 'Jetzt aktualisieren' });
+  updBtn.addEventListener('click', async () => {
+    updBtn.disabled = true;
+    try {
+      const r = await repo.runWeeklyUpdate({ force: true, onProgress: ({ text, done, total }) => fill(updProgress, h('span', { text }), total ? progressBar((done / total) * 100, 'Update') : null) });
+      toast(`Update fertig: ${r.newSets.length} neue Sets, ${r.refreshed} Sets aktualisiert, ${r.banlists} Bannlisten${r.remaining ? ` – ${r.remaining} Sets folgen beim nächsten Start` : ''}.`, { duration: 6000 });
+    } catch (err) { toast(err.message || 'Update fehlgeschlagen', { type: 'error' }); }
+    updBtn.disabled = false;
+    fill(updProgress);
+    renderUpd();
+  });
+  renderUpd();
+
   container.append(
+    installBanner(ctx),
+    h('section', { class: 'card-section' },
+      h('h2', { text: 'Aktualisierung' }),
+      h('label', { class: 'check' }, autoBox, h('span', { text: 'Wöchentlich automatisch aktualisieren (neue Sets mit Bildern, Bannlisten, Legalitäten, Preise)' })),
+      updInfo, updProgress, h('div', { class: 'row wrap' }, updBtn)),
     h('section', { class: 'card-section' },
       h('h2', { text: 'Anzeige' }),
       radioGroup('cardLanguage', 'Kartensprache', [

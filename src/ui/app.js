@@ -7,6 +7,10 @@ import * as setView from './views/setView.js';
 import * as cardsView from './views/cardsView.js';
 import * as packView from './views/packView.js';
 import * as settingsView from './views/settingsView.js';
+import * as decksView from './views/decksView.js';
+import * as deckView from './views/deckView.js';
+import * as playView from './views/playView.js';
+import { createInstaller } from './install.js';
 
 const routes = [];
 
@@ -20,12 +24,16 @@ registerRoute({ pattern: /^#\/set\/(?<code>[a-z0-9]{2,8})$/, view: setView, nav:
 registerRoute({ pattern: /^#\/cards$/, view: cardsView, nav: 'cards' });
 registerRoute({ pattern: /^#\/pack$/, view: packView, nav: 'pack' });
 registerRoute({ pattern: /^#\/settings$/, view: settingsView, nav: 'settings' });
+registerRoute({ pattern: /^#\/decks$/, view: decksView, nav: 'decks' });
+registerRoute({ pattern: /^#\/deck\/(?<id>d-[0-9a-z-]{6,40})$/, view: deckView, nav: 'decks' });
+registerRoute({ pattern: /^#\/play\/(?<id>d-[0-9a-z-]{6,40})$/, view: playView, nav: 'decks' });
 
 export const NAV_ITEMS = [
   { key: 'sets', href: '#/sets', label: 'Sets', icon: '▦' },
   { key: 'cards', href: '#/cards', label: 'Karten', icon: '◫' },
+  { key: 'decks', href: '#/decks', label: 'Decks', icon: '❖' },
   { key: 'pack', href: '#/pack', label: 'Booster', icon: '✦' },
-  { key: 'settings', href: '#/settings', label: 'Einstellungen', icon: '⚙' },
+  { key: 'settings', href: '#/settings', label: 'Mehr', icon: '⚙' },
 ];
 
 /** Alte Adressen, die auf neue umgeleitet werden (z. B. Lesezeichen aus Version 1.0). */
@@ -39,7 +47,7 @@ export function matchRoute(hash) {
   return null;
 }
 
-export function createApp({ root, repo, win = window }) {
+export function createApp({ root, repo, win = window, installer = createInstaller(win) }) {
   const title = h('h1', { class: 'app-title', text: 'MTG Sammlung' });
   const back = h('a', { class: 'back', href: '#/sets', 'aria-label': 'Zurück', text: '‹' });
   back.hidden = true;
@@ -47,7 +55,8 @@ export function createApp({ root, repo, win = window }) {
   const nav = h('nav', { class: 'bottom-nav', 'aria-label': 'Hauptnavigation' },
     NAV_ITEMS.map((n) => h('a', { href: n.href, dataset: { key: n.key } },
       h('span', { class: 'nav-icon', 'aria-hidden': 'true', text: n.icon }), h('span', { text: n.label }))));
-  fill(root, h('header', { class: 'app-header' }, back, title), main, nav);
+  const actions = h('div', { class: 'header-actions' });
+  fill(root, h('header', { class: 'app-header' }, back, title, actions), main, nav);
 
   let cleanup = null;
 
@@ -55,6 +64,9 @@ export function createApp({ root, repo, win = window }) {
     repo,
     bus: repo.bus,
     toast,
+    installer,
+    /** Knöpfe oben rechts in der Kopfzeile (z. B. Filter). Werden bei jedem Ansichtswechsel geleert. */
+    setActions(...els) { fill(actions, ...els); },
     confirm: confirmDialog,
     navigate: (hash) => { if (win.location.hash === hash) render(); else win.location.hash = hash; },
     setTitle(text, backHref = null) {
@@ -84,6 +96,8 @@ export function createApp({ root, repo, win = window }) {
     closeAllOverlays();
     if (cleanup) { try { cleanup(); } catch (err) { console.error(err); } }
     clear(main);
+    clear(actions);
+    main.className = '';
     for (const a of nav.querySelectorAll('a')) {
       const active = a.dataset.key === match.route.nav;
       a.classList.toggle('active', active);
