@@ -40,19 +40,23 @@ async function boot() {
 
 function registerServiceWorker() {
   if (!('serviceWorker' in navigator) || !window.isSecureContext) return;
+  const offerUpdate = (worker) => {
+    if (!worker || !navigator.serviceWorker.controller) return;
+    toast('Neue Version verfügbar', {
+      duration: 0,
+      action: { label: 'Aktualisieren', fn: () => worker.postMessage({ type: 'SKIP_WAITING' }) },
+    });
+  };
   navigator.serviceWorker.register('./sw.js', { scope: './' }).then((reg) => {
+    // Update wurde schon bei einem früheren Besuch heruntergeladen und wartet → sofort anbieten.
+    if (reg.waiting) offerUpdate(reg.waiting);
     reg.addEventListener('updatefound', () => {
       const worker = reg.installing;
       if (!worker) return;
-      worker.addEventListener('statechange', () => {
-        if (worker.state === 'installed' && navigator.serviceWorker.controller) {
-          toast('Neue Version verfügbar', {
-            duration: 0,
-            action: { label: 'Aktualisieren', fn: () => worker.postMessage({ type: 'SKIP_WAITING' }) },
-          });
-        }
-      });
+      worker.addEventListener('statechange', () => { if (worker.state === 'installed') offerUpdate(worker); });
     });
+    // Installierte Apps bleiben lange offen: regelmäßig nach Updates schauen.
+    setInterval(() => reg.update().catch(() => {}), 6 * 3600 * 1000);
   }).catch((err) => console.warn('Service Worker nicht registriert', err));
 
   let reloading = false;

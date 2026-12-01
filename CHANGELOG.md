@@ -12,6 +12,7 @@
 - **Wöchentliches Update:** Set-Liste (neue Sets werden mit Bildern automatisch geladen), Bannlisten aller Formate, Legalitäten, Preise und deutsche Daten veralteter Sets (in Etappen). Abschaltbar, manuell auslösbar.
 - **Android:** Knopf „App installieren“ (ein Klick in Chrome), neues eigenes App-Icon in Mythic-Orange, App-Verknüpfungen (Sets, Karten, Decks).
 - Datenbank-Version 2 (Decks), Backup-Format 2 (mit Decks), Kartendaten-Version 3 (Legalitäten) – alles mit automatischer Migration
+- Update-Hinweis erscheint auch, wenn die neue Version schon im Hintergrund bereitliegt; installierte App sucht alle 6 Stunden nach Updates
 - 158 Tests
 
 ## 1.1.0 – 2026-12-01
