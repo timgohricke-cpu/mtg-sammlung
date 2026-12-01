@@ -38,11 +38,13 @@ export function startPackageDownload(ctx) {
 /** Beim ersten Start: Paket automatisch laden (im WLAN), sonst nachfragen. */
 export async function maybeAutoInstall(ctx, nav = globalThis.navigator) {
   const { repo } = ctx;
-  if (await repo.packageInfo()) return 'installed';
+  const info = await repo.packageInfo();
+  if (info && info.complete) return 'installed';
   const m = await repo.packageManifest();
   if (!m) return 'unavailable';
   const conn = nav && nav.connection;
   const metered = !!(conn && (conn.saveData || conn.type === 'cellular'));
+  if (info && !metered) { startPackageDownload(ctx); return 'resumed'; } // abgebrochenen Download fortsetzen
   if (metered) {
     const ok = await ctx.confirm({
       title: 'Alle Karten laden?',

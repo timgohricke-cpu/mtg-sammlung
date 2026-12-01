@@ -330,7 +330,9 @@ export class Repository {
       await this.storage.put('meta', { key: 'banlist', value: banlistFromOracle(clean, this.now()) });
       this.bus.emit('banlist', null);
     }
-    await this.storage.put('meta', { key: 'package', value: { ...installed, generatedAt: m.generatedAt, oracleHash: m.oracle.hash, installedAt: this.now() } });
+    // "complete" erst setzen, wenn alle Sets da sind – ein abgebrochener Download wird beim nächsten Start fortgesetzt.
+    const info = { ...installed, generatedAt: m.generatedAt, oracleHash: m.oracle.hash, installedAt: this.now(), complete: false };
+    await this.storage.put('meta', { key: 'package', value: info });
     // Sets (parallel laden, nur geänderte)
     const hidden = new Set(this.settings.hiddenSetTypes || []);
     const todo = m.sets.filter((e) => {
@@ -346,12 +348,20 @@ export class Repository {
       while (queue.length) {
         if (signal && signal.aborted) return;
         const e = queue.shift();
-        try { await this._installPackageSet(e, signal); bytes += Number(e.bytes) || 0; } catch { if (!(signal && signal.aborted)) failed.push(e.code); }
+        let ok = false;
+        for (let attempt = 0; attempt < 3 && !ok; attempt++) {
+          try { await this._installPackageSet(e, signal); bytes += Number(e.bytes) || 0; ok = true; } catch (err) {
+            if (signal && signal.aborted) return;
+            if (attempt === 2) { failed.push(e.code); console.warn('Set aus Kartenpaket fehlgeschlagen', e.code, err); }
+            else await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
+          }
+        }
         done++;
         step(`Sets: ${done} von ${todo.length}`, done, todo.length);
       }
     };
     await Promise.all(Array.from({ length: PACKAGE_PARALLEL }, worker));
+    if (!(signal && signal.aborted) && failed.length === 0) await this.storage.put('meta', { key: 'package', value: { ...info, complete: true } });
     this.summaries = null;
     this.bus.emit('package', { generatedAt: m.generatedAt });
     return { available: true, sets: done - failed.length, skipped: m.sets.length - todo.length, bytes, failed, generatedAt: m.generatedAt };

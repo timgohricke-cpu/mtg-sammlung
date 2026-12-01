@@ -30,7 +30,7 @@ async function boot() {
     if (!navigator.onLine) return;
     // Erster Start: alle Karten aus dem Kartenpaket laden (im WLAN automatisch, sonst mit Nachfrage).
     const first = await maybeAutoInstall(app.ctx).catch(() => 'error');
-    if (first === 'started' || first === 'postponed') return;
+    if (first === 'started' || first === 'resumed' || first === 'postponed') return;
     repo.runWeeklyUpdate().then((r) => {
       if (r && !r.skipped && (r.newSets.length || r.refreshed)) toast(`Wochen-Update: ${r.newSets.length} neue Sets, ${r.refreshed} Sets aktualisiert, Bannlisten geladen.`);
     }).catch((err) => console.warn('Wochen-Update fehlgeschlagen', err));

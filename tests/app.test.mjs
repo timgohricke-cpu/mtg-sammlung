@@ -2787,6 +2787,16 @@ describe('Kartenpaket: App', () => {
     assert.ok(b.repo.isSetLoaded('aaa'));
     assert.match(b.toasts.at(-1), /Alle Karten sind da/);
     assert.equal(await loader.maybeAutoInstall(b.ctx, {}), 'installed');
+    assert.equal((await b.repo.packageInfo()).complete, true);
+    // Abgebrochener Download wird beim nächsten Start fortgesetzt
+    const c = await mk();
+    const ctrl = new AbortController(); ctrl.abort();
+    await c.repo.installPackage({ signal: ctrl.signal });
+    assert.equal((await c.repo.packageInfo()).complete, false);
+    assert.equal(await loader.maybeAutoInstall(c.ctx, { connection: { type: 'wifi' } }), 'resumed');
+    await loader.startPackageDownload(c.ctx);
+    assert.equal((await c.repo.packageInfo()).complete, true);
+    assert.ok(c.repo.isSetLoaded('bbb'));
     const none = { repo: { packageInfo: async () => null, packageManifest: async () => null } };
     assert.equal(await loader.maybeAutoInstall(none, {}), 'unavailable');
     assert.ok(loader.downloadEstimateMB({ totalBytes: 40 * 1048576 }) === 10);

@@ -1,5 +1,8 @@
 # Änderungen
 
+## 3.0.2 – 2026-12-01
+- Abgebrochener Karten-Download wird beim nächsten Start automatisch fortgesetzt (nur fehlende Sets).
+
 ## 3.0.1 – 2026-12-01
 - Updates zuverlässiger: Eine neue Version lädt ihre Dateien immer frisch vom Server und liest nur aus ihrem eigenen Speicher.
 
