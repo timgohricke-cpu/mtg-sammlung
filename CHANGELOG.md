@@ -1,5 +1,11 @@
 # Änderungen
 
+## 3.2.0 – 2026-12-01
+- **Gesamtübersicht ganz oben in „Sets“:** Wert der Sammlung in Euro und ein Balken, wie viele aller Magic-Karten man schon hat („x von y Magic-Karten“).
+- **Set-Wert:** neben jedem Set (Liste und Set-Ansicht) steht, was die eingetragenen Karten dieses Sets wert sind (Scryfall/Cardmarket-Preise; Holo- und Etched-Preise getrennt).
+- **Spezial-Art-Standardländer je Set:** jede Set-Ansicht zeigt die Standardländer des Sets einzeln (Full Art, Showcase …) mit Anzahl. Sie zählen automatisch zu den Standardländern insgesamt („Wald: 28 insgesamt, davon 4 aus Sets“).
+- 184 Tests
+
 ## 3.1.0 – 2026-12-01
 - **Standardländer** (Ebene, Insel, Sumpf, Gebirge, Wald, Ödnis, verschneite Länder): Anzahl eingeben, erhöhen oder verringern. Sie gilt unabhängig vom Set – hat man Wälder, ist „Wald“ in jedem Set gesammelt. Panel oben in den Sets und im Kartenblatt.
 - **Sammlungen verbinden:** eigene Sammlung als Datei teilen (z. B. per WhatsApp), die andere Person fügt sie hinzu → gemeinsame Ansicht (Fortschritt, Filter, Deckbau zählen beide Sammlungen). Karten nur beim Partner sind mit 👥 markiert, im Kartenblatt steht, wer wie viele hat. Erneut teilen aktualisiert, ohne doppelt zu zählen. Gemeinsame Ansicht abschaltbar, Verbindung trennbar.

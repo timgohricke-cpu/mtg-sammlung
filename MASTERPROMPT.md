@@ -36,7 +36,8 @@ spielen und nicht in Sammelbüchern suchen: Die App ist das Verzeichnis, die Kar
 17. **Standardländer** (`core/basics.js`): Anzahl je Land unabhängig vom Set (meta `basics`), zählen über ihre Karten-Identität in allen Sets.
 18. **Verbundene Sammlungen:** Teilen-Datei (`buildShare`/`parseShare`, Prüfsumme, feste Profil-ID), gespeichert in meta `linked`. Angezeigt wird `repo.view()` (eigene + Standardländer + verbundene), bearbeitet wird nur `repo.collection`. Keine Server, keine Konten.
 19. **Sammlungsliste:** `exportCollectionList` (Text „4 Name“ oder CSV), englische Namen.
-20. **Booster-Modus:** schnelles Erfassen per Sammlernummer oder Name, Tagesziel (Standard 4, „langsam aufbauen“).
+20. **Werte:** `collectionValue()` (EUR je Set und gesamt, aus den Preisen im Kartenpaket), `overallProgress()` (Gesamtbalken über alle Karten der sichtbaren Set-Typen) – ganz oben in „Sets“; Set-Wert neben jedem Fortschrittsbalken. Spezial-Art-Standardländer stehen in jedem Set und zählen in `basicTotals()` mit.
+21. **Booster-Modus:** schnelles Erfassen per Sammlernummer oder Name, Tagesziel (Standard 4, „langsam aufbauen“).
 
 ## Technische Regeln
 

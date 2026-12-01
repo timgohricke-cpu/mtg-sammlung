@@ -77,6 +77,11 @@ export function fill(el, ...children) {
   return append(clear(el), children);
 }
 
+/** Betrag in Euro, z. B. "1.234,56 €". */
+export function formatEuro(value) {
+  return new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' }).format(Number(value) || 0);
+}
+
 export function formatPrice(price) {
   if (!price) return '–';
   return new Intl.NumberFormat('de-DE', { style: 'currency', currency: price.currency }).format(price.value);

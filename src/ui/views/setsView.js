@@ -1,6 +1,6 @@
 // Sets-Modus: alle Papier-Sets als Binder-Rücken. Die Sets mit den meisten gesammelten Karten stehen oben,
 // jedes Set hat einen Balken mit "x von y". Dazu Massen-Download und Installationsknopf.
-import { h, fill } from '../dom.js';
+import { h, fill, formatEuro } from '../dom.js';
 import { progressBar } from '../components/overlay.js';
 import { installBanner } from '../components/installBanner.js';
 import { startPackageDownload } from '../components/packageLoader.js';
@@ -21,9 +21,13 @@ export function mount(container, ctx) {
   const dlBtn = h('button', { class: 'btn btn-primary', type: 'button', text: 'Alle Sets herunterladen' });
   const dlStatus = h('div', { class: 'dl-status', 'aria-live': 'polite' });
   const summary = h('p', { class: 'muted summary' });
+  const overview = h('section', { class: 'overview', 'aria-label': 'Sammlungsübersicht' });
+  let value = null;
+  let overall = null;
   const list = h('div', { class: 'set-list', role: 'list' });
 
   container.append(
+    overview,
     installBanner(ctx),
     basicsPanel(ctx),
     h('div', { class: 'toolbar' }, search, h('div', { class: 'row' }, loadedToggle, dlBtn)),
@@ -77,7 +81,9 @@ export function mount(container, ctx) {
         h('span', { class: 'set-name', text: set.name }),
         h('span', { class: 'set-meta', text: meta }),
         progressBar(progress.percent, `${set.name}: ${progress.owned} von ${progress.total}`),
-        h('span', { class: 'set-count', text: `${progress.owned} von ${progress.total}${progress.estimated ? ' · noch nicht geladen' : ` · ${progress.percent} %`}` })));
+        h('span', { class: 'set-count' },
+          h('span', { text: `${progress.owned} von ${progress.total}${progress.estimated ? ' · noch nicht geladen' : ` · ${progress.percent} %`}` }),
+          value ? h('strong', { class: 'set-value', text: formatEuro(value.bySet.get(set.code) || 0) }) : null)));
     return spine;
   }
 
@@ -95,8 +101,33 @@ export function mount(container, ctx) {
     if (rows.length === 0) list.append(h('p', { class: 'empty', text: repo.sets.length ? 'Kein Set gefunden.' : 'Noch keine Sets geladen.' }));
   }
 
+  function renderOverview() {
+    const shared = repo.linked.length && repo.settings.showLinked !== false;
+    fill(overview,
+      h('div', { class: 'overview-head' },
+        h('span', { class: 'muted', text: shared ? 'Wert der gemeinsamen Sammlung' : 'Wert meiner Sammlung' }),
+        h('strong', { class: 'overview-value', text: value ? formatEuro(value.total) : '…' })),
+      overall ? progressBar(overall.percent, `Alle Magic-Karten: ${overall.owned} von ${overall.total}`) : null,
+      h('p', { class: 'overview-count' },
+        overall ? h('span', { text: `${overall.owned.toLocaleString('de-DE')} von ${overall.total.toLocaleString('de-DE')} Magic-Karten · ${String(overall.percent).replace('.', ',')} %` }) : h('span', { class: 'muted', text: 'Karten werden gezählt…' })),
+      value && value.unpriced ? h('p', { class: 'muted small', text: `${value.unpriced} Exemplare ohne Preis nicht mitgerechnet · Preise: Scryfall (Cardmarket), täglich aktualisiert` }) : h('p', { class: 'muted small', text: 'Preise: Scryfall (Cardmarket), täglich aktualisiert' }));
+  }
+
+  let refreshing = null;
+  async function refreshNumbers() {
+    if (refreshing) return refreshing;
+    refreshing = (async () => {
+      try { [value, overall] = await Promise.all([repo.collectionValue(), repo.overallProgress()]); } catch { /* ohne Daten */ }
+      renderOverview();
+      render();
+    })().finally(() => { refreshing = null; });
+    return refreshing;
+  }
+
+  renderOverview();
   render();
+  refreshNumbers();
   repo.refreshSets().then(render).catch((err) => toast(err.message || 'Sets konnten nicht geladen werden', { type: 'error' }));
-  const offs = [bus.on('collection', render), bus.on('settings', render), bus.on('sets', render), bus.on('weekly-update', render)];
+  const offs = [bus.on('collection', refreshNumbers), bus.on('settings', refreshNumbers), bus.on('sets', render), bus.on('weekly-update', refreshNumbers), bus.on('package', refreshNumbers)];
   return () => { offs.forEach((f) => f()); if (abort) abort.abort(); };
 }

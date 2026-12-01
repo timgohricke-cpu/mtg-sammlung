@@ -2958,6 +2958,65 @@ describe('Verbundene Sammlungen', () => {
   });
 });
 
+describe('Werte und Gesamtfortschritt', () => {
+  test('Sammlungswert je Set und gesamt (Normal/Holo/Etched, ohne Preis, ohne freie Standardländer, inkl. Partner)', async () => {
+    const { repo } = await makeRepo();
+    await repo.refreshSets();
+    const a = await repo.getSetPrints('aaa');
+    const b = await repo.getSetPrints('bbb');
+    await repo.setCount(a.find((p) => p.cn === '1'), 'nonfoil', 2);   // 2 × 0,50
+    await repo.setCount(a.find((p) => p.cn === '301'), 'foil', 1);    // 1 × 12,00
+    await repo.setCount(b.find((p) => p.cn === '11'), 'nonfoil', 1);  // 1 × 400
+    await repo.setBasic('Forest', 30);                                 // kein Preis
+    let v = await repo.collectionValue();
+    assert.equal(v.total, 413);
+    assert.equal(v.bySet.get('aaa'), 13);
+    assert.equal(v.bySet.get('bbb'), 400);
+    assert.equal(v.bySet.has('basic'), false);
+    assert.equal(v.unpriced, 0);
+    assert.equal(await repo.collectionValue(), v, 'zwischengespeichert');
+    await repo.setCount(a.find((p) => p.cn === '1'), 'etched', 1);    // kein Etched-Preis → Foil-Preis 2,00
+    v = await repo.collectionValue();
+    assert.equal(v.total, 415);
+    const rec = await repo.storage.get('cards', uuid(3));
+    await repo.storage.put('cards', { ...rec, p: [] });
+    await repo.setCount(a.find((p) => p.cn === '2'), 'nonfoil', 1);
+    v = await repo.collectionValue();
+    assert.equal(v.unpriced, 1, 'ohne Preis gezählt, aber nicht bewertet');
+    const feli = await makeRepo();
+    await feli.repo.getSetPrints('aaa');
+    await feli.repo.setProfileName('Feli');
+    await feli.repo.setCount((await feli.repo.getSetPrints('aaa')).find((p) => p.cn === '1'), 'nonfoil', 4);
+    await repo.importShare(await feli.repo.exportShare());
+    assert.equal((await repo.collectionValue()).bySet.get('aaa'), 17, 'gemeinsame Ansicht: 15 + 4 × 0,50');
+  });
+
+  test('Gesamtfortschritt über alle Magic-Karten der angezeigten Set-Typen', async () => {
+    const { repo } = await makeRepo();
+    await repo.refreshSets();
+    const a = await repo.getSetPrints('aaa');
+    await repo.getSetPrints('bbb');
+    await repo.getSetPrints('tok');
+    assert.deepEqual(await repo.overallProgress(), { owned: 0, total: 7, percent: 0 }, 'Token-Set ausgeblendet');
+    await repo.setCount(a.find((p) => p.cn === '1'), 'nonfoil', 1);
+    await repo.setBasic('Forest', 5);
+    assert.deepEqual(await repo.overallProgress(), { owned: 2, total: 7, percent: 28.6 });
+    await repo.updateSettings({ hiddenSetTypes: [] });
+    assert.equal((await repo.overallProgress()).total, 8);
+  });
+
+  test('Standardländer gesamt = frei gezählte + Spezial-Art aus Sets', async () => {
+    const { repo } = await makeRepo();
+    const a = await repo.getSetPrints('aaa');
+    await repo.setBasic('Forest', 10);
+    await repo.setCount(a.find((p) => p.cn === '280'), 'foil', 3);
+    const t = repo.basicTotals();
+    assert.deepEqual(t.Forest, { generic: 10, prints: 3, total: 13 });
+    assert.deepEqual(t.Island, { generic: 0, prints: 0, total: 0 });
+    assert.equal(repo.ownedCopies(slim(5).identity), 13, 'Deckbau zählt beides');
+  });
+});
+
 describe('Oberfläche 3.1', () => {
   let dom;
   const wait = (ms = 40) => new Promise((r) => setTimeout(r, ms));
@@ -3004,6 +3063,12 @@ describe('Oberfläche 3.1', () => {
     await wait(30);
     assert.equal(repo.basics.Forest, 24);
     assert.match(panel.querySelector('summary').textContent, /24 Stück/);
+    assert.ok(root.querySelector('.overview .overview-value'), 'Gesamtwert ganz oben');
+    await wait(60);
+    assert.match(root.querySelector('.overview').textContent, /2 von 6 Magic-Karten/);
+    assert.match(root.querySelector('.overview').textContent, /Wert der gemeinsamen Sammlung/);
+    assert.equal(root.querySelector('main').firstElementChild.className, 'overview', 'Übersicht steht über allem');
+    assert.ok(root.querySelector('.set-row .set-value'), 'Wert neben jedem Set');
     panel.querySelector('.check input').click();
     assert.equal(panel.querySelectorAll('.basic-row').length, 11, 'verschneite einblendbar');
     // Set-Ansicht: Wald gesammelt (aus Standardländern), Gegenzauber gemeinsam (von Feli)
@@ -3016,6 +3081,12 @@ describe('Oberfläche 3.1', () => {
     assert.ok(counter.classList.contains('owned'));
     assert.ok(counter.querySelector('.badge-shared'), 'nur bei Feli → 👥');
     assert.match(root.querySelector('.set-progress').textContent, /2 von 6/);
+    await wait(40);
+    assert.match(root.querySelector('.set-progress .set-value').textContent, /€/);
+    const strip = root.querySelector('.set-basics');
+    assert.match(strip.textContent, /Standardländer in diesem Set \(1\)/);
+    assert.match(strip.textContent, /Wald: 24 insgesamt/);
+    assert.ok(strip.querySelector('.basic-print'));
     // Kartenblatt Wald: Standardland-Zähler
     forest.click();
     await wait(60);

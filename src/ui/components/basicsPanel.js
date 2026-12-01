@@ -11,14 +11,19 @@ export function basicsPanel(ctx, { open = false } = {}) {
   const showSnow = h('input', { type: 'checkbox' });
   const el = h('details', { class: 'basics-panel', open },
     summary,
-    h('p', { class: 'muted small', text: 'Standardländer zählen unabhängig vom Set: Hast du Wälder, ist „Wald“ in jedem Set gesammelt.' }),
+    h('p', { class: 'muted small', text: 'Standardländer zählen unabhängig vom Set: Hast du Wälder, ist „Wald“ in jedem Set gesammelt. Hier trägst du normale Standardländer ein; Spezial-Art-Versionen (Full Art usw.) trägst du im jeweiligen Set ein – sie zählen hier automatisch mit.' }),
     list,
     h('label', { class: 'check small' }, showSnow, h('span', { text: 'Verschneite Standardländer zeigen' })));
 
   function renderSummary() {
-    const total = BASIC_LANDS.reduce((s, b) => s + (repo.basics[b.key] || 0), 0);
+    const totals = repo.basicTotals();
+    const total = BASIC_LANDS.reduce((s, b) => s + totals[b.key].total, 0);
     fill(summary, h('strong', { text: 'Standardländer' }), h('span', { class: 'muted', text: ` · ${total} Stück` }),
-      ...BASIC_LANDS.filter((b) => !b.snow && repo.basics[b.key]).map((b) => h('span', { class: 'basic-mini' }, manaSymbol(b.color, { size: 14 }), String(repo.basics[b.key]))));
+      ...BASIC_LANDS.filter((b) => !b.snow && totals[b.key].total).map((b) => h('span', { class: 'basic-mini' }, manaSymbol(b.color, { size: 14 }), String(totals[b.key].total))));
+    for (const el of list.querySelectorAll('[data-basic]')) {
+      const t = totals[el.dataset.basic];
+      el.textContent = t.prints ? `insgesamt ${t.total} (davon ${t.prints} aus Sets, z. B. Full Art)` : '';
+    }
   }
 
   function row(b) {
@@ -30,7 +35,7 @@ export function basicsPanel(ctx, { open = false } = {}) {
     input.addEventListener('change', () => set(input.value));
     return h('div', { class: 'basic-row' },
       manaSymbol(b.color, { size: 22, label: b.de }),
-      h('span', { class: 'basic-name', text: b.de }),
+      h('span', { class: 'basic-name' }, h('span', { text: b.de }), h('span', { class: 'muted small basic-total', dataset: { basic: b.key } })),
       h('div', { class: 'stepper' },
         h('button', { class: 'btn btn-icon', type: 'button', 'aria-label': `${b.de} weniger`, text: '−', on: { click: () => set(Number(input.value) - 1) } }),
         input,
@@ -43,5 +48,8 @@ export function basicsPanel(ctx, { open = false } = {}) {
   }
   showSnow.addEventListener('change', render);
   render();
+  let off = null;
+  off = repo.bus.on('collection', () => { if (!el.isConnected && el.dataset.mounted) { off(); return; } renderSummary(); });
+  queueMicrotask(() => { el.dataset.mounted = '1'; });
   return el;
 }

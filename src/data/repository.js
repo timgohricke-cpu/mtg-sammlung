@@ -56,9 +56,9 @@ export class Repository {
     this.basicIds = {};    // { Plains: 'id-…' } – Karten-Identität der Standardländer
     this.profile = null;   // { id, name } – diese Sammlung beim Teilen
     this.linked = [];      // verbundene Sammlungen [{ id, name, entries, basics, importedAt, exportedAt }]
-    this._view = null; this._ownView = null;
-    this.bus.on('collection', () => { this._view = null; this._ownView = null; });
-    this.bus.on('settings', () => { this._view = null; });
+    this._view = null; this._ownView = null; this._value = null;
+    this.bus.on('collection', () => { this._view = null; this._ownView = null; this._value = null; });
+    this.bus.on('settings', () => { this._view = null; this._value = null; });
   }
 
   /**
@@ -93,7 +93,7 @@ export class Repository {
     this.basicIds = sanitizeBasicIds(await meta('basicIds'));
     this.profile = await meta('profile');
     this.linked = (await meta('linked')) || [];
-    this._view = null; this._ownView = null;
+    this._view = null; this._ownView = null; this._value = null;
     return this;
   }
 
@@ -501,7 +501,7 @@ export class Repository {
     }
     if (changed) {
       await this.storage.put('meta', { key: 'basicIds', value: this.basicIds });
-      this._view = null; this._ownView = null;
+      this._view = null; this._ownView = null; this._value = null;
       this.bus.emit('collection', null);
     }
     return this.basicIds;
@@ -512,9 +512,65 @@ export class Repository {
     this.basics = sanitizeBasicCounts({ ...this.basics, [key]: count });
     await this.storage.put('meta', { key: 'basics', value: this.basics });
     if (!this.basicIds[key]) await this.resolveBasicIds();
-    this._view = null; this._ownView = null;
+    this._view = null; this._ownView = null; this._value = null;
     this.bus.emit('collection', null);
     return this.basics[key] || 0;
+  }
+
+  /** Standardländer gesamt je Typ: frei gezählte + einzeln eingetragene Drucke (z. B. Full-Art aus Sets). */
+  basicTotals() {
+    const out = {};
+    for (const b of BASIC_LANDS) out[b.key] = { generic: this.basics[b.key] || 0, prints: 0, total: 0 };
+    for (const e of this.collection.toArray()) {
+      const key = String(e.name || '').split(' // ')[0];
+      if (out[key]) out[key].prints += totalOf(e);
+    }
+    for (const v of Object.values(out)) v.total = v.generic + v.prints;
+    return out;
+  }
+
+  // ---------- Werte ----------
+  /**
+   * Wert der (angezeigten) Sammlung in EUR nach Scryfall-Preisen (Cardmarket-Trend), je Set und gesamt.
+   * Karten ohne EUR-Preis werden gezählt, aber nicht bewertet. Frei gezählte Standardländer haben keinen Preis.
+   */
+  async collectionValue() {
+    if (this._value) return this._value;
+    const entries = this.view().toArray().filter((e) => !e.basic);
+    const records = await this.storage.getMany('cards', entries.map((e) => e.id));
+    const bySet = new Map();
+    let total = 0;
+    let unpriced = 0;
+    entries.forEach((e, i) => {
+      const r = records[i];
+      const p = r && Array.isArray(r.p) ? r.p : [];
+      let v = 0;
+      for (const [f, idx] of [['nonfoil', 0], ['foil', 1], ['etched', 2]]) {
+        const n = e.counts[f] || 0;
+        if (!n) continue;
+        const price = typeof p[idx] === 'number' ? p[idx] : (f === 'etched' && typeof p[1] === 'number' ? p[1] : null);
+        if (price === null) unpriced += n; else v += n * price;
+      }
+      total += v;
+      bySet.set(e.set, (bySet.get(e.set) || 0) + v);
+    });
+    this._value = { total: Math.round(total * 100) / 100, bySet, unpriced };
+    return this._value;
+  }
+
+  /** Wie viele aller Magic-Karten (verschiedene Karten in den angezeigten Set-Typen) habe ich? */
+  async overallProgress() {
+    const hidden = new Set(this.settings.hiddenSetTypes || []);
+    const visible = new Set(this.sets.filter((s) => !hidden.has(s.type)).map((s) => s.code));
+    const view = this.view();
+    let total = 0;
+    let owned = 0;
+    for (const s of await this.getAllSummaries()) {
+      if (visible.size && !s.sets.some((c) => visible.has(c))) continue;
+      total++;
+      if (view.ownsIdentity(s.identity)) owned++;
+    }
+    return { owned, total, percent: total ? Math.round((owned / total) * 1000) / 10 : 0 };
   }
 
   // ---------- Sammlungen verbinden ----------
@@ -553,7 +609,7 @@ export class Repository {
     if (this.linked.length > 10) return { ok: false, errors: ['Höchstens 10 verbundene Sammlungen'] };
     await this.storage.put('meta', { key: 'linked', value: this.linked });
     if (Object.keys(r.basics).length) await this.resolveBasicIds().catch(() => {});
-    this._view = null; this._ownView = null;
+    this._view = null; this._ownView = null; this._value = null;
     this.bus.emit('collection', null);
     return { ok: true, updated, profile: r.profile, cards: r.entries.length };
   }
@@ -561,7 +617,7 @@ export class Repository {
   async removeLinked(id) {
     this.linked = this.linked.filter((p) => p.id !== id);
     await this.storage.put('meta', { key: 'linked', value: this.linked });
-    this._view = null; this._ownView = null;
+    this._view = null; this._ownView = null; this._value = null;
     this.bus.emit('collection', null);
   }
 
@@ -822,7 +878,7 @@ export class Repository {
     await this.storage.clear('meta');
     this.collection = new Collection();
     this.settings = { ...DEFAULT_SETTINGS };
-    this.basics = {}; this.basicIds = {}; this.profile = null; this.linked = []; this._view = null; this._ownView = null;
+    this.basics = {}; this.basicIds = {}; this.profile = null; this.linked = []; this._view = null; this._ownView = null; this._value = null;
     this.bus.emit('collection', null);
     this.bus.emit('settings', this.settings);
   }
