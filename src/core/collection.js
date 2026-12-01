@@ -147,3 +147,17 @@ export function completion(groups, collection) {
   const total = groups.length;
   return { owned, total, percent: total ? Math.round((owned / total) * 1000) / 10 : 0 };
 }
+
+/** Führt mehrere Eintragslisten zu einer Sammlung zusammen (gleicher Druck → Anzahlen addiert). Nur lesen! */
+export function mergeCollections(...lists) {
+  const map = new Map();
+  for (const list of lists) {
+    for (const e of list || []) {
+      if (!e || !isUuid(e.id)) continue;
+      const cur = map.get(e.id);
+      if (!cur) { map.set(e.id, { ...e, counts: { ...emptyCounts(), ...e.counts } }); continue; }
+      for (const f of FINISHES) cur.counts[f] = (cur.counts[f] || 0) + (e.counts[f] || 0);
+    }
+  }
+  return new Collection([...map.values()]);
+}

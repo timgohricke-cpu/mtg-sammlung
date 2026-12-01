@@ -93,7 +93,7 @@ export function mount(container, ctx, params) {
   }
 
   function stateOf(g) {
-    const st = tileState(g, repo.collection, repo.settings, null);
+    const st = tileState(g, repo.view(), repo.settings, null, repo.ownView());
     const leg = legalityOf(lookup.get(g.identity) || g);
     st.illegal = leg === 'banned' ? 'Gebannt' : leg === 'not_legal' ? 'Nicht erlaubt' : null;
     st.deckQty = qtyIn(deck, g.identity);
@@ -110,7 +110,7 @@ export function mount(container, ctx, params) {
     if (tab === 'pool') {
       const toggle = h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: showAll, on: { change: (e) => { showAll = e.target.checked; renderBody(); } } }),
         h('span', { text: 'Auch Karten zeigen, die ich nicht habe' }));
-      const list = applyCriteria(poolGroups(), { ...criteria, lang }, repo.collection);
+      const list = applyCriteria(poolGroups(), { ...criteria, lang }, repo.view());
       grid = cardGrid({ groups: list, stateOf, onOpen: (g) => openDeckCard(g) });
       fill(body, toggle, h('p', { class: 'muted count-line', text: `${list.length} Karten · Tippen zum Hinzufügen` }), grid.el);
       return;

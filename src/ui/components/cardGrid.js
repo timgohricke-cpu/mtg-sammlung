@@ -4,7 +4,7 @@ import { LIMITS } from '../../config.js';
 import { localized, smallImage } from '../../core/i18n.js';
 
 /** Berechnet, wie eine Kachel aussehen soll. Reine Funktion – wird auch in den Tests geprüft. */
-export function tileState(group, collection, settings, contextSet = null) {
+export function tileState(group, collection, settings, contextSet = null, own = null) {
   const lang = settings.cardLanguage || 'de';
   const owned = collection.ownsIdentity(group.identity);
   const best = owned ? collection.bestOwned(group.identity, contextSet) : null;
@@ -28,6 +28,8 @@ export function tileState(group, collection, settings, contextSet = null) {
     foil: finish === 'foil' || finish === 'etched',
     img,
     placeholder: !owned && settings.missingStyle === 'placeholder',
+    // Nur in einer verbundenen Sammlung vorhanden (nicht bei mir)
+    shared: !!(own && owned && !own.ownsIdentity(group.identity)),
   };
 }
 
@@ -50,6 +52,7 @@ export function renderTile(group, state, onOpen) {
   const badges = h('div', { class: 'badges' });
   if (state.owned) badges.append(h('span', { class: 'badge badge-ok', text: `${state.copies}×`, title: `${state.copies} Exemplare (alle Varianten)` }));
   if (state.deckQty) badges.append(h('span', { class: 'badge badge-deck', text: `im Deck ${state.deckQty}` }));
+  if (state.shared) badges.append(h('span', { class: 'badge badge-shared', text: '👥', title: 'In einer verbundenen Sammlung' }));
   if (state.special) badges.append(h('span', { class: 'badge badge-special', text: '★', title: 'Besondere Variante vorhanden' }));
   if (state.elsewhereSet) badges.append(h('span', { class: 'badge badge-else', text: state.elsewhereSet.toUpperCase(), title: 'In anderem Set gesammelt' }));
   tile.append(badges);

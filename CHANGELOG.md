@@ -1,5 +1,12 @@
 # Änderungen
 
+## 3.1.0 – 2026-12-01
+- **Standardländer** (Ebene, Insel, Sumpf, Gebirge, Wald, Ödnis, verschneite Länder): Anzahl eingeben, erhöhen oder verringern. Sie gilt unabhängig vom Set – hat man Wälder, ist „Wald“ in jedem Set gesammelt. Panel oben in den Sets und im Kartenblatt.
+- **Sammlungen verbinden:** eigene Sammlung als Datei teilen (z. B. per WhatsApp), die andere Person fügt sie hinzu → gemeinsame Ansicht (Fortschritt, Filter, Deckbau zählen beide Sammlungen). Karten nur beim Partner sind mit 👥 markiert, im Kartenblatt steht, wer wie viele hat. Erneut teilen aktualisiert, ohne doppelt zu zählen. Gemeinsame Ansicht abschaltbar, Verbindung trennbar.
+- **Ganze Sammlung exportieren:** Liste „4 Kartenname“ (alle Varianten zusammengefasst, inkl. Standardländer) oder CSV mit Set, Nummer und Foil – nur eigene oder gemeinsame Karten, zum Kopieren, Teilen oder Speichern.
+- Sicherung enthält jetzt auch die Standardländer
+- 181 Tests
+
 ## 3.0.2 – 2026-12-01
 - Abgebrochener Karten-Download wird beim nächsten Start automatisch fortgesetzt (nur fehlende Sets).
 

@@ -396,3 +396,18 @@ details.english summary { cursor: pointer; color: var(--muted); font-size: .85re
 /* Kartenpaket-Download */
 .pkg-banner { position: fixed; left: .6rem; right: .6rem; bottom: calc(var(--nav-h) + var(--safe-b) + .5rem); z-index: 55; display: flex; align-items: center; gap: .7rem; padding: .7rem .9rem; border-radius: 14px; background: var(--surface-2); border: 1px solid var(--accent-2); box-shadow: 0 8px 24px rgb(0 0 0 / .35); }
 .pkg-text { flex: 1; display: flex; flex-direction: column; gap: .3rem; font-size: .88rem; }
+/* Standardländer */
+.basics-panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: .6rem .8rem; margin-bottom: .8rem; }
+.basics-panel summary { cursor: pointer; display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+.basic-mini { display: inline-flex; align-items: center; gap: 2px; font-size: .8rem; }
+.basics-list { display: flex; flex-direction: column; gap: .2rem; margin: .4rem 0; }
+.basic-row { display: flex; align-items: center; gap: .6rem; padding: .25rem 0; border-bottom: 1px solid color-mix(in srgb, var(--line) 50%, transparent); }
+.basic-name { flex: 1; }
+.basic-row .input-narrow, .basic-box .input-narrow { width: 4.5rem; text-align: center; }
+.basic-box { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; margin: .8rem 0; padding: .7rem; border-radius: 12px; background: var(--surface); border: 1px solid var(--ok); }
+/* Verbundene Sammlungen */
+.linked-count { font-size: .75rem; color: var(--accent); }
+.badge-shared { background: #2f7fd1; }
+.linked-list { display: flex; flex-direction: column; gap: .4rem; margin: .4rem 0; }
+.linked-row { display: flex; align-items: center; gap: .6rem; padding: .5rem .6rem; border: 1px solid var(--line); border-radius: 10px; }
+.linked-row .grow { flex: 1; display: flex; flex-direction: column; }

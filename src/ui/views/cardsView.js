@@ -28,7 +28,7 @@ export function mount(container, ctx) {
     const visible = repo.visibleSets();
     const loaded = visible.filter((s) => repo.isSetLoaded(s.code)).length;
     fill(info,
-      h('p', { text: `${groups.length} verschiedene Karten aus ${loaded} von ${visible.length} Sets · ${repo.collection.uniqueIdentities()} gesammelt` }),
+      h('p', { text: `${groups.length} verschiedene Karten aus ${loaded} von ${visible.length} Sets · ${repo.view().uniqueIdentities()} gesammelt` }),
       loaded < visible.length
         ? h('p', { class: 'muted small' }, 'Es fehlen noch Sets. Für alle Karten: ', h('a', { href: '#/sets', text: 'unter „Sets“ alle herunterladen' }), '.')
         : null);
@@ -36,10 +36,10 @@ export function mount(container, ctx) {
 
   function renderGrid() {
     if (grid) grid.destroy();
-    const list = applyCriteria(groups, { ...criteria, lang: repo.settings.cardLanguage }, repo.collection);
+    const list = applyCriteria(groups, { ...criteria, lang: repo.settings.cardLanguage }, repo.view());
     grid = cardGrid({
       groups: list,
-      stateOf: (g) => tileState(g, repo.collection, repo.settings, null),
+      stateOf: (g) => tileState(g, repo.view(), repo.settings, null, repo.ownView()),
       onOpen: (g) => ctx.openCard(g, null),
     });
     fill(gridHost, h('p', { class: 'muted count-line', text: `${list.length} Karten` }), grid.el);

@@ -41,7 +41,7 @@ export function mount(container, ctx, params) {
     h('div', { class: 'center' }, reloadBtn));
 
   function renderHead() {
-    const c = completion(groups, repo.collection);
+    const c = completion(groups, repo.view());
     fill(head,
       h('div', { class: 'set-progress' },
         h('strong', { text: `${c.owned} von ${c.total} Karten` }),
@@ -52,10 +52,10 @@ export function mount(container, ctx, params) {
 
   function renderGrid() {
     if (grid) grid.destroy();
-    const list = applyCriteria(groups, { ...criteria, lang: repo.settings.cardLanguage }, repo.collection);
+    const list = applyCriteria(groups, { ...criteria, lang: repo.settings.cardLanguage }, repo.view());
     grid = cardGrid({
       groups: list,
-      stateOf: (g) => tileState(g, repo.collection, repo.settings, code),
+      stateOf: (g) => tileState(g, repo.view(), repo.settings, code, repo.ownView()),
       onOpen: (g) => ctx.openCard(g, code),
     });
     fill(gridHost, h('p', { class: 'muted count-line', text: `${list.length} Karten` }), grid.el);

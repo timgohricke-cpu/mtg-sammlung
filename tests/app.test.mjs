@@ -26,6 +26,9 @@ import * as decks from '../src/core/decks.js';
 import * as game from '../src/core/game.js';
 import { OPPONENTS, opponentLibrary } from '../src/core/opponents.js';
 import * as codec from '../src/core/codec.js';
+import * as basics from '../src/core/basics.js';
+import { mergeCollections } from '../src/core/collection.js';
+import { parseShare, buildShare } from '../src/core/schema.js';
 import { createPackageClient, PackageError } from '../src/data/package.js';
 import { banlistFromOracle } from '../src/data/repository.js';
 import { buildPackage, writePackage, streamJsonArray, streamJsonLines } from '../tools/build-data.mjs';
@@ -2800,6 +2803,245 @@ describe('Kartenpaket: App', () => {
     const none = { repo: { packageInfo: async () => null, packageManifest: async () => null } };
     assert.equal(await loader.maybeAutoInstall(none, {}), 'unavailable');
     assert.ok(loader.downloadEstimateMB({ totalBytes: 40 * 1048576 }) === 10);
+  });
+});
+
+// ============================================================================================
+// 3.1: Standardländer, verbundene Sammlungen, Sammlungsliste
+// ============================================================================================
+describe('Standardländer', () => {
+  test('Kern: Bereinigen, feste IDs, Einträge nur mit bekannter Identität', () => {
+    assert.deepEqual(basics.sanitizeBasicCounts({ Forest: '12', Island: -3, Plains: 1e9, Hack: 5 }), { Forest: 12, Plains: basics.MAX_BASICS });
+    assert.deepEqual(basics.sanitizeBasicIds({ Forest: 'id-00000000000005', Island: 'kaputt' }), { Forest: 'id-00000000000005' });
+    assert.ok(sec.isUuid(basics.basicEntryId('Forest', 0)));
+    assert.notEqual(basics.basicEntryId('Forest', 0), basics.basicEntryId('Forest', 1));
+    const e = basics.basicEntries({ Forest: 3, Island: 2 }, { Forest: 'id-00000000000005' });
+    assert.equal(e.length, 1, 'Insel ohne Identität wird (noch) nicht gezählt');
+    assert.deepEqual([e[0].name, e[0].counts.nonfoil, e[0].set, e[0].basic], ['Forest', 3, 'basic', true]);
+    assert.equal(basics.isBasicName('Snow-Covered Forest'), true);
+    assert.equal(basics.isBasicType('Basic Snow Land — Forest'), true);
+    assert.equal(basics.BASIC_LANDS.find((b) => b.key === 'Mountain').de, 'Gebirge');
+  });
+
+  test('mergeCollections addiert gleiche Drucke, verändert nichts', () => {
+    const a = [{ id: uuid(1), identity: 'id-1', counts: { nonfoil: 1, foil: 0, etched: 0 } }];
+    const b = [{ id: uuid(1), identity: 'id-1', counts: { nonfoil: 2, foil: 1, etched: 0 } }, { id: 'kaputt' }];
+    const m = mergeCollections(a, b, null);
+    assert.equal(m.count(uuid(1), 'nonfoil'), 3);
+    assert.equal(m.count(uuid(1), 'foil'), 1);
+    assert.equal(a[0].counts.nonfoil, 1, 'Original unverändert');
+  });
+
+  test('Anzahl eingeben/erhöhen; gilt in allen Sets; im Backup enthalten', async () => {
+    const { repo } = await makeRepo();
+    await repo.getSetPrints('aaa');
+    await assert.rejects(repo.setBasic('Lightning Bolt', 3), RangeError);
+    assert.equal(await repo.setBasic('Forest', 20), 20);
+    assert.equal(repo.basicIds.Forest, slim(5).identity, 'Identität aus den Kartendaten ermittelt');
+    assert.equal(await repo.setBasic('Forest', 21), 21);
+    assert.equal(repo.collection.size, 0, 'eigene Druck-Sammlung bleibt unberührt');
+    assert.equal(repo.view().ownsIdentity(slim(5).identity), true);
+    assert.equal(repo.ownedCopies(slim(5).identity), 21);
+    assert.equal(repo.completionOf('aaa').owned, 1, 'Wald im Set abgehakt');
+    assert.equal(await repo.setBasic('Forest', -5), 0);
+    assert.equal(repo.view().ownsIdentity(slim(5).identity), false);
+    await repo.setBasic('Island', 7);
+    const json = await repo.exportJson();
+    const b = await makeRepo();
+    await b.repo.importJson(json, 'merge');
+    assert.equal(b.repo.basics.Island, 7);
+    await b.repo.setBasic('Island', 9);
+    await b.repo.importJson(json, 'merge');
+    assert.equal(b.repo.basics.Island, 9, 'Zusammenführen: höhere Anzahl gewinnt');
+    await b.repo.importJson(json, 'replace');
+    assert.equal(b.repo.basics.Island, 7);
+    await b.repo.wipeAll();
+    assert.deepEqual(b.repo.basics, {});
+  });
+});
+
+describe('Verbundene Sammlungen', () => {
+  async function pair() {
+    const tim = await makeRepo();
+    const feli = await makeRepo();
+    for (const r of [tim.repo, feli.repo]) { await r.getSetPrints('aaa'); await r.getSetPrints('bbb'); }
+    await tim.repo.setProfileName('Tim');
+    await feli.repo.setProfileName('  Feli\u0000 ');
+    return { tim: tim.repo, feli: feli.repo };
+  }
+
+  test('Profil: feste ID, Name bereinigt', async () => {
+    const { feli } = await pair();
+    assert.equal(feli.profile.name, 'Feli');
+    assert.ok(sec.isUuid(feli.profile.id));
+    const again = await feli.getProfile();
+    assert.equal(again.id, feli.profile.id);
+  });
+
+  test('Teilen und verbinden: gemeinsame Ansicht, Anzahlen addiert, eigene Sammlung unverändert', async () => {
+    const { tim, feli } = await pair();
+    const aaaT = await tim.getSetPrints('aaa');
+    await tim.setCount(aaaT.find((p) => p.cn === '1'), 'nonfoil', 2);
+    await feli.setCount((await feli.getSetPrints('aaa')).find((p) => p.cn === '1'), 'nonfoil', 1);
+    await feli.setCount((await feli.getSetPrints('aaa')).find((p) => p.cn === '3'), 'foil', 1);
+    await feli.setBasic('Forest', 10);
+    const share = await feli.exportShare();
+    const r = await tim.importShare(share);
+    assert.deepEqual([r.ok, r.updated, r.profile.name, r.cards], [true, false, 'Feli', 2]);
+    assert.equal(tim.collection.count(uuid(1), 'nonfoil'), 2, 'eigene Sammlung unverändert');
+    assert.equal(tim.view().count(uuid(1), 'nonfoil'), 3, 'gemeinsam 3');
+    assert.equal(tim.view().ownsIdentity(slim(4).identity), true, 'Gegenzauber von Feli');
+    assert.equal(tim.view().ownsIdentity(slim(5).identity), true, 'Felis Wälder zählen');
+    assert.equal(tim.completionOf('aaa').owned, 3);
+    assert.equal(tim.ownedCopies(slim(1).identity), 3, 'Deckbau sieht gemeinsame Karten');
+    assert.deepEqual(tim.linkedCountsFor(uuid(1)), [{ name: 'Feli', counts: { nonfoil: 1, foil: 0, etched: 0 } }]);
+    assert.deepEqual(tim.linkedCopiesFor(slim(5).identity), [{ name: 'Feli', copies: 10 }]);
+    // Ansicht abschaltbar
+    await tim.updateSettings({ showLinked: false });
+    assert.equal(tim.view().count(uuid(1), 'nonfoil'), 2);
+    assert.equal(tim.completionOf('aaa').owned, 1);
+    await tim.updateSettings({ showLinked: true });
+    // Aktualisieren ersetzt statt doppelt zu zählen
+    await feli.setCount((await feli.getSetPrints('aaa')).find((p) => p.cn === '1'), 'nonfoil', 4);
+    const r2 = await tim.importShare(await feli.exportShare());
+    assert.equal(r2.updated, true);
+    assert.equal(tim.linked.length, 1);
+    assert.equal(tim.view().count(uuid(1), 'nonfoil'), 6);
+    // Bleibt nach Neustart erhalten
+    const restarted = await new Repository({ storage: tim.storage, api: tim.api }).init();
+    assert.equal(restarted.view().count(uuid(1), 'nonfoil'), 6);
+    await tim.removeLinked(feli.profile.id);
+    assert.equal(tim.view().count(uuid(1), 'nonfoil'), 2);
+  });
+
+  test('Sicherheit: eigene Datei, Sicherungsdatei, manipulierte Datei, Unsinn', async () => {
+    const { tim, feli } = await pair();
+    assert.match((await tim.importShare(await tim.exportShare())).errors[0], /eigene Sammlung/);
+    assert.match((await tim.importShare(await feli.exportJson())).errors[0], /Sicherung/);
+    const doc = JSON.parse(await feli.exportShare());
+    doc.data.profile.name = 'Hacker';
+    assert.match((await tim.importShare(JSON.stringify(doc))).errors[0], /Prüfsumme/);
+    assert.equal((await parseShare('{kaputt')).ok, false);
+    assert.equal((await parseShare(JSON.stringify({ app: 'andere' }))).ok, false);
+    assert.equal((await parseShare('x'.repeat(config.LIMITS.maxImportBytes + 1))).ok, false);
+    const evil = await buildShare({ profile: { id: 'nope', name: 'x' }, entries: [], basics: {} });
+    assert.match((await parseShare(JSON.stringify(evil))).errors[0], /ID/);
+    const weird = await buildShare({ profile: { id: uuid(77), name: '<img src=x onerror=alert(1)>'.repeat(3) }, entries: [{ id: 'x' }, { id: uuid(1), identity: 'id-1', counts: { nonfoil: 1e9 } }], basics: { Forest: 'viel' } });
+    const pw = await parseShare(JSON.stringify(weird));
+    assert.equal(pw.profile.name.length, 30);
+    assert.equal(pw.entries.length, 1);
+    assert.equal(pw.entries[0].counts.nonfoil, config.LIMITS.maxCountPerFinish);
+    assert.deepEqual(pw.basics, {});
+  });
+
+  test('Sammlungsliste: Text (Varianten zusammengefasst, inkl. Standardländer) und CSV', async () => {
+    const { tim, feli } = await pair();
+    const a = await tim.getSetPrints('aaa');
+    await tim.setCount(a.find((p) => p.cn === '1'), 'nonfoil', 2);
+    await tim.setCount(a.find((p) => p.cn === '301'), 'foil', 1);
+    await tim.setCount(a.find((p) => p.cn === '5'), 'nonfoil', 1);
+    await tim.setBasic('Forest', 12);
+    assert.equal(tim.exportCollectionList({ format: 'text' }), '1 Delver of Secrets\n12 Forest\n3 Lightning Bolt\n');
+    const csv = tim.exportCollectionList({ format: 'csv' }).split('\n');
+    assert.equal(csv[0], 'Count,Name,Edition,Collector Number,Foil');
+    assert.ok(csv.includes('1,"Delver of Secrets",aaa,"5",'));
+    assert.ok(csv.includes('2,"Lightning Bolt",aaa,"1",'));
+    assert.ok(csv.includes('1,"Lightning Bolt",aaa,"301",foil'));
+    assert.ok(csv.includes('12,"Forest",,,'));
+    await feli.setCount((await feli.getSetPrints('bbb')).find((p) => p.cn === '13'), 'nonfoil', 2);
+    await tim.importShare(await feli.exportShare());
+    assert.equal(tim.exportCollectionList({ format: 'text', scope: 'own' }), '1 Delver of Secrets\n12 Forest\n3 Lightning Bolt\n');
+    assert.equal(tim.exportCollectionList({ format: 'text', scope: 'all' }), '2 Counterspell\n1 Delver of Secrets\n12 Forest\n3 Lightning Bolt\n');
+    const evil = await makeRepo();
+    await evil.repo.setCount({ ...a[0], id: uuid(99), name: 'Quote "Name", with comma' }, 'nonfoil', 1);
+    assert.match(evil.repo.exportCollectionList({ format: 'csv' }), /"Quote ""Name"", with comma"/);
+  });
+});
+
+describe('Oberfläche 3.1', () => {
+  let dom;
+  const wait = (ms = 40) => new Promise((r) => setTimeout(r, ms));
+  before(() => {
+    dom = new JSDOM('<!DOCTYPE html><html><body><div id="app"></div></body></html>', { url: 'https://localhost/#/sets', virtualConsole: new VirtualConsole(), pretendToBeVisual: true });
+    for (const k of ['window', 'document', 'Node', 'HTMLElement', 'Event', 'KeyboardEvent', 'MouseEvent', 'getComputedStyle', 'File', 'Blob']) {
+      globalThis[k] = k === 'window' ? dom.window : dom.window[k];
+    }
+    dom.window.scrollTo = () => {};
+  });
+
+  test('shareOrDownload: teilt Datei, wenn möglich; Abbrechen wird erkannt', async () => {
+    const { shareOrDownload } = await import('../src/ui/share.js');
+    const shared = [];
+    const nav = { canShare: () => true, share: async (d) => { shared.push(d.files[0].name); } };
+    assert.equal(await shareOrDownload('{}', 'mtg sammlung<Tim>.json', 'application/json', nav), 'shared');
+    assert.deepEqual(shared, ['mtg sammlungTim.json']);
+    const abort = { canShare: () => true, share: async () => { const e = new Error('x'); e.name = 'AbortError'; throw e; } };
+    assert.equal(await shareOrDownload('{}', 'a.json', 'application/json', abort), 'cancelled');
+  });
+
+  test('Sets: Standardländer-Panel mit Eingabe und +/−; Kartenblatt für Wald; gemeinsame Karten markiert', async () => {
+    const tim = await makeRepo();
+    const feli = await makeRepo();
+    const repo = tim.repo;
+    await repo.refreshSets();
+    await repo.getSetPrints('aaa');
+    await feli.repo.getSetPrints('aaa');
+    await feli.repo.setProfileName('Feli');
+    await feli.repo.setCount((await feli.repo.getSetPrints('aaa')).find((p) => p.cn === '3'), 'nonfoil', 2);
+    await repo.importShare(await feli.repo.exportShare());
+    const app = await import('../src/ui/app.js');
+    const root = document.getElementById('app');
+    app.createApp({ root, repo, win: dom.window, installer: { available: false, installed: true, isAndroid: false, onChange() {} } });
+    await wait(80);
+    const panel = root.querySelector('.basics-panel');
+    assert.ok(panel, 'Panel oben in den Sets');
+    assert.equal(panel.querySelectorAll('.basic-row').length, 6, 'ohne verschneite Länder');
+    panel.querySelector('[aria-label="Wald mehr"]').click();
+    await wait(30);
+    assert.equal(repo.basics.Forest, 1);
+    const input = panel.querySelector('input[aria-label="Anzahl Wald"]');
+    input.value = '24'; input.dispatchEvent(new Event('change'));
+    await wait(30);
+    assert.equal(repo.basics.Forest, 24);
+    assert.match(panel.querySelector('summary').textContent, /24 Stück/);
+    panel.querySelector('.check input').click();
+    assert.equal(panel.querySelectorAll('.basic-row').length, 11, 'verschneite einblendbar');
+    // Set-Ansicht: Wald gesammelt (aus Standardländern), Gegenzauber gemeinsam (von Feli)
+    dom.window.location.hash = '#/set/aaa';
+    await wait(100);
+    const forest = root.querySelector('.tile[aria-label^="Forest"]'); // Testdaten: Forest ohne deutsche Version
+    assert.ok(forest.classList.contains('owned'));
+    assert.match(forest.querySelector('.badge-ok').textContent, /24×/);
+    const counter = root.querySelector('.tile[aria-label^="Gegenzauber"]');
+    assert.ok(counter.classList.contains('owned'));
+    assert.ok(counter.querySelector('.badge-shared'), 'nur bei Feli → 👥');
+    assert.match(root.querySelector('.set-progress').textContent, /2 von 6/);
+    // Kartenblatt Wald: Standardland-Zähler
+    forest.click();
+    await wait(60);
+    const sheet = document.querySelector('.panel-sheet');
+    assert.match(sheet.querySelector('.basic-box').textContent, /Standardland Wald – Anzahl gilt für alle Sets/);
+    sheet.querySelector('[aria-label="Wald weniger"]').click();
+    await wait(30);
+    assert.equal(repo.basics.Forest, 23);
+    sheet.querySelector('[aria-label="Schließen"]').click();
+    // Kartenblatt Gegenzauber: Felis Anzahl
+    root.querySelector('.tile[aria-label^="Gegenzauber"]').click();
+    await wait(60);
+    assert.match(document.querySelector('.panel-sheet .linked-count').textContent, /Feli: 2×/);
+    document.querySelector('.panel-sheet [aria-label="Schließen"]').click();
+    // Einstellungen: verbundene Sammlung gelistet, trennbar
+    dom.window.location.hash = '#/settings';
+    await wait(80);
+    assert.match(root.querySelector('.linked-list').textContent, /Feli/);
+    assert.ok([...root.querySelectorAll('option')].some((o) => o.value === 'csv'));
+    [...root.querySelectorAll('.linked-row button')][0].click();
+    await wait(20);
+    document.querySelector('.panel-dialog .btn-danger').click();
+    await wait(40);
+    assert.equal(repo.linked.length, 0);
+    assert.match(root.querySelector('.linked-list').textContent, /Noch keine Sammlung verbunden/);
+    assert.doesNotMatch(root.textContent, /null|undefined|NaN/);
   });
 });
 

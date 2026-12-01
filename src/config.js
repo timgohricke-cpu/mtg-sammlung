@@ -1,7 +1,7 @@
 // Zentrale Konfiguration. Alles, was sich zwischen Versionen ändern kann, steht hier.
 // Änderungen an Allowlists müssen auch in index.html (Content-Security-Policy) und sw.js nachgezogen werden.
 
-export const APP_VERSION = '3.0.2';
+export const APP_VERSION = '3.1.0';
 
 /** Version des lokalen Datenbank-Schemas (IndexedDB). Bei Änderung Migration in data/storage.js ergänzen. */
 export const DB_NAME = 'mtg-sammlung';
@@ -61,6 +61,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   startMode: 'sets',
   /** Wöchentliches Update: neue Sets laden, Bannlisten, Legalitäten und Bilder auffrischen */
   autoUpdate: true,
+  /** Verbundene Sammlungen in der Anzeige mitzählen (gemeinsame Ansicht) */
+  showLinked: true,
 });
 
 export const RARITY_ORDER = Object.freeze({ common: 0, uncommon: 1, rare: 2, mythic: 3, special: 4, bonus: 5 });

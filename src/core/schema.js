@@ -3,6 +3,7 @@ import { EXPORT_SCHEMA_VERSION, LIMITS, DEFAULT_SETTINGS } from '../config.js';
 import { safeJsonParse, isUuid, isSetCode, clampInt, safeText, sha256Hex, safeImageUrl } from './security.js';
 import { FINISHES } from './variants.js';
 import { sanitizeDeck } from './decks.js';
+import { sanitizeBasicCounts } from './basics.js';
 
 const APP_ID = 'mtg-sammlung';
 
@@ -25,8 +26,8 @@ export const MIGRATIONS = {
   1: (doc) => ({ ...doc, schema: 2, data: { ...(doc.data || {}), decks: [] } }),
 };
 
-export async function buildExport({ entries, packs, settings, decks = [] }, now = new Date()) {
-  const data = { entries, packs, settings, decks };
+export async function buildExport({ entries, packs, settings, decks = [], basics = {} }, now = new Date()) {
+  const data = { entries, packs, settings, decks, basics };
   const checksum = await sha256Hex(JSON.stringify(data));
   return { app: APP_ID, schema: EXPORT_SCHEMA_VERSION, exportedAt: now.toISOString(), checksum, data };
 }
@@ -42,7 +43,7 @@ export function migrate(doc) {
   return current;
 }
 
-function validEntry(e) {
+export function validEntry(e) {
   if (!e || typeof e !== 'object' || !isUuid(e.id)) return null;
   const identity = safeText(e.identity, 80);
   if (!identity) return null;
@@ -87,6 +88,7 @@ function validSettings(s) {
   if (['de', 'en'].includes(s.cardLanguage)) out.cardLanguage = s.cardLanguage;
   if (['sets', 'cards'].includes(s.startMode)) out.startMode = s.startMode;
   if (typeof s.autoUpdate === 'boolean') out.autoUpdate = s.autoUpdate;
+  if (typeof s.showLinked === 'boolean') out.showLinked = s.showLinked;
   return out;
 }
 
@@ -125,5 +127,47 @@ export async function parseImport(text) {
   const settings = { ...DEFAULT_SETTINGS, ...validSettings(d.settings) };
   const decks = (Array.isArray(d.decks) ? d.decks.slice(0, 500) : []).map(sanitizeDeck).filter(Boolean);
   if (skipped) errors.push(`${skipped} ungültige Einträge übersprungen`);
-  return { ok: true, data: { entries, packs, settings, decks }, errors, skipped };
+  const basics = sanitizeBasicCounts(d.basics);
+  return { ok: true, data: { entries, packs, settings, decks, basics }, errors, skipped };
+}
+
+// ---------------- Sammlung teilen / verbinden ----------------
+
+const SHARE_KIND = 'share';
+
+/** Teilen-Datei: die eigene Sammlung (ohne Decks/Einstellungen) mit Name und fester Profil-ID. */
+export async function buildShare({ profile, entries, basics }, now = new Date()) {
+  const data = { profile: { id: profile.id, name: profile.name }, entries, basics };
+  return { app: APP_ID, kind: SHARE_KIND, schema: 1, exportedAt: now.toISOString(), checksum: await sha256Hex(JSON.stringify(data)), data };
+}
+
+export function cleanProfileName(name) {
+  // eslint-disable-next-line no-control-regex
+  return safeText(String(name ?? ''), 200).replace(/[\u0000-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim().slice(0, 30);
+}
+
+/** Prüft eine Teilen-Datei vollständig. Wirft nie; gibt { ok, profile?, entries?, basics?, errors[] }. */
+export async function parseShare(text) {
+  if (typeof text !== 'string') return { ok: false, errors: ['Datei konnte nicht gelesen werden'] };
+  if (text.length > LIMITS.maxImportBytes) return { ok: false, errors: ['Datei ist zu groß'] };
+  let doc;
+  try { doc = safeJsonParse(text); } catch { return { ok: false, errors: ['Keine gültige Datei'] }; }
+  if (!doc || doc.app !== APP_ID) return { ok: false, errors: ['Keine Datei dieser App'] };
+  if (doc.kind !== SHARE_KIND) return { ok: false, errors: ['Das ist eine Sicherung, keine geteilte Sammlung – bitte unter „Sicherung“ importieren'] };
+  if (doc.schema !== 1 || !doc.data) return { ok: false, errors: ['Unbekannte Version – bitte App aktualisieren'] };
+  if (typeof doc.checksum !== 'string' || (await sha256Hex(JSON.stringify(doc.data))) !== doc.checksum) return { ok: false, errors: ['Prüfsumme stimmt nicht – Datei beschädigt oder verändert'] };
+  const p = doc.data.profile || {};
+  if (!isUuid(p.id)) return { ok: false, errors: ['Ungültige Sammlungs-ID'] };
+  const entries = [];
+  const seen = new Set();
+  for (const raw of Array.isArray(doc.data.entries) ? doc.data.entries.slice(0, 200000) : []) {
+    const e = validEntry(raw);
+    if (e && !seen.has(e.id)) { seen.add(e.id); entries.push(e); }
+  }
+  return {
+    ok: true, errors: [],
+    profile: { id: p.id, name: cleanProfileName(p.name) || 'Partner' },
+    entries, basics: sanitizeBasicCounts(doc.data.basics),
+    exportedAt: typeof doc.exportedAt === 'string' ? doc.exportedAt.slice(0, 40) : '',
+  };
 }

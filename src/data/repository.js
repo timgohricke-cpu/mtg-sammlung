@@ -2,9 +2,10 @@
 // Die Oberfläche spricht ausschließlich mit dieser Klasse.
 // Gespeichert wird kompakt (core/codec.js): Karteninfos einmal pro Karte im Store "oracle", Drucke schlank im Store "cards".
 import { DEFAULT_SETTINGS, CARD_DATA_VERSION } from '../config.js';
-import { Collection } from '../core/collection.js';
+import { Collection, mergeCollections, totalOf } from '../core/collection.js';
+import { BASIC_LANDS, sanitizeBasicCounts, sanitizeBasicIds, basicEntries, isBasicType } from '../core/basics.js';
 import { buildGroups, summarize } from '../core/groups.js';
-import { buildExport, parseImport } from '../core/schema.js';
+import { buildExport, parseImport, buildShare, parseShare, cleanProfileName } from '../core/schema.js';
 import { isSetCode, isUuid } from '../core/security.js';
 import { printScore, standardFinish } from '../core/variants.js';
 import { createBus } from '../core/events.js';
@@ -51,6 +52,34 @@ export class Repository {
     this.oracleCache = new Map(); // identity -> dekodierter Oracle-Datensatz
     this.summaries = null;
     this.manifestCache = null;
+    this.basics = {};      // { Plains: 20 } – Standardländer, unabhängig vom Set
+    this.basicIds = {};    // { Plains: 'id-…' } – Karten-Identität der Standardländer
+    this.profile = null;   // { id, name } – diese Sammlung beim Teilen
+    this.linked = [];      // verbundene Sammlungen [{ id, name, entries, basics, importedAt, exportedAt }]
+    this._view = null; this._ownView = null;
+    this.bus.on('collection', () => { this._view = null; this._ownView = null; });
+    this.bus.on('settings', () => { this._view = null; });
+  }
+
+  /**
+   * Sammlung zum ANZEIGEN: eigene Karten + Standardländer + (falls eingeschaltet) verbundene Sammlungen.
+   * Bearbeitet wird immer nur die eigene Sammlung (this.collection).
+   */
+  view() {
+    if (!this._view) {
+      const lists = [this.collection.toArray(), basicEntries(this.basics, this.basicIds, 0)];
+      if (this.settings.showLinked !== false) {
+        this.linked.forEach((p, i) => { lists.push(p.entries, basicEntries(p.basics, this.basicIds, i + 1)); });
+      }
+      this._view = mergeCollections(...lists);
+    }
+    return this._view;
+  }
+
+  /** Eigene Sammlung inkl. Standardländer (ohne verbundene) – z. B. für "nur meine" Anzeigen. */
+  ownView() {
+    if (!this._ownView) this._ownView = mergeCollections(this.collection.toArray(), basicEntries(this.basics, this.basicIds, 0));
+    return this._ownView;
   }
 
   async init() {
@@ -59,6 +88,12 @@ export class Repository {
     this.collection = new Collection(await this.storage.getAll('collection'));
     this.sets = await this.storage.getAll('sets');
     for (const st of await this.storage.getAll('setStatus')) this.setStatus.set(st.code, st);
+    const meta = async (k) => { const m = await this.storage.get('meta', k); return m ? m.value : null; };
+    this.basics = sanitizeBasicCounts(await meta('basics'));
+    this.basicIds = sanitizeBasicIds(await meta('basicIds'));
+    this.profile = await meta('profile');
+    this.linked = (await meta('linked')) || [];
+    this._view = null; this._ownView = null;
     return this;
   }
 
@@ -106,7 +141,7 @@ export class Repository {
     const exact = this.completionOf(code);
     if (exact) return { ...exact, estimated: false };
     const set = this.getSet(code);
-    const ids = bySet ? (bySet.get(code) || new Set()) : new Set(this.collection.toArray().filter((e) => e.set === code).map((e) => e.identity));
+    const ids = bySet ? (bySet.get(code) || new Set()) : new Set(this.view().toArray().filter((e) => e.set === code).map((e) => e.identity));
     const total = set ? (set.printedSize || set.count) : 0;
     const owned = Math.min(ids.size, total || ids.size);
     return { owned, total, percent: total ? Math.round((owned / total) * 1000) / 10 : 0, estimated: true };
@@ -115,7 +150,7 @@ export class Repository {
   /** Sets sortiert: die mit den meisten gesammelten Karten oben, danach die neuesten. */
   setsByProgress() {
     const bySet = new Map();
-    for (const e of this.collection.toArray()) {
+    for (const e of this.view().toArray()) {
       if (!bySet.has(e.set)) bySet.set(e.set, new Set());
       bySet.get(e.set).add(e.identity);
     }
@@ -137,7 +172,7 @@ export class Repository {
       const r = g.rarity || 'common';
       byRarity[r] = byRarity[r] || { owned: 0, total: 0 };
       byRarity[r].total++;
-      const slot = this.collection.identityIndex().get(g.identity);
+      const slot = this.view().identityIndex().get(g.identity);
       if (slot) {
         byRarity[r].owned++;
         const here = slot.entries.filter((e) => e.set === code).reduce((sum, e) => sum + e.counts.nonfoil + e.counts.foil + e.counts.etched, 0);
@@ -154,7 +189,8 @@ export class Repository {
     const st = this.setStatus.get(code);
     if (!st) return null;
     let owned = 0;
-    for (const id of st.identities) if (this.collection.ownsIdentity(id)) owned++;
+    const view = this.view();
+    for (const id of st.identities) if (view.ownsIdentity(id)) owned++;
     const total = st.identities.length;
     return { owned, total, percent: total ? Math.round((owned / total) * 1000) / 10 : 0 };
   }
@@ -363,6 +399,7 @@ export class Repository {
     await Promise.all(Array.from({ length: PACKAGE_PARALLEL }, worker));
     if (!(signal && signal.aborted) && failed.length === 0) await this.storage.put('meta', { key: 'package', value: { ...info, complete: true } });
     this.summaries = null;
+    if (Object.keys(this.basics).length || this.linked.length) await this.resolveBasicIds().catch(() => {});
     this.bus.emit('package', { generatedAt: m.generatedAt });
     return { available: true, sets: done - failed.length, skipped: m.sets.length - todo.length, bytes, failed, generatedAt: m.generatedAt };
   }
@@ -451,6 +488,134 @@ export class Repository {
     return (await this.storage.getAll('packs')).filter((p) => p.date === date);
   }
 
+  // ---------- Standardländer ----------
+  /** Karten-Identität eines Standardlands aus den geladenen Daten ermitteln (einmalig, dann gespeichert). */
+  async resolveBasicIds() {
+    const missing = BASIC_LANDS.filter((b) => !this.basicIds[b.key]);
+    if (!missing.length) return this.basicIds;
+    const all = await this.getAllSummaries();
+    let changed = false;
+    for (const b of missing) {
+      const hit = all.find((s) => s.name === b.key && isBasicType(s.typeLine));
+      if (hit) { this.basicIds[b.key] = hit.identity; changed = true; }
+    }
+    if (changed) {
+      await this.storage.put('meta', { key: 'basicIds', value: this.basicIds });
+      this._view = null; this._ownView = null;
+      this.bus.emit('collection', null);
+    }
+    return this.basicIds;
+  }
+
+  async setBasic(key, count) {
+    if (!BASIC_LANDS.some((b) => b.key === key)) throw new RangeError('Kein Standardland: ' + key);
+    this.basics = sanitizeBasicCounts({ ...this.basics, [key]: count });
+    await this.storage.put('meta', { key: 'basics', value: this.basics });
+    if (!this.basicIds[key]) await this.resolveBasicIds();
+    this._view = null; this._ownView = null;
+    this.bus.emit('collection', null);
+    return this.basics[key] || 0;
+  }
+
+  // ---------- Sammlungen verbinden ----------
+  async getProfile() {
+    if (!this.profile) {
+      this.profile = { id: globalThis.crypto.randomUUID(), name: '' };
+      await this.storage.put('meta', { key: 'profile', value: this.profile });
+    }
+    return this.profile;
+  }
+
+  async setProfileName(name) {
+    const p = await this.getProfile();
+    this.profile = { ...p, name: cleanProfileName(name) };
+    await this.storage.put('meta', { key: 'profile', value: this.profile });
+    return this.profile;
+  }
+
+  /** Teilen-Datei der eigenen Sammlung (zum Schicken an die verbundene Person). */
+  async exportShare() {
+    const profile = await this.getProfile();
+    const entries = this.collection.toArray().map(({ id, identity, name, set, cn, standard, stdFinish, score, img, imgDe, counts, updatedAt }) => ({ id, identity, name, set, cn, standard, stdFinish, score, img, imgDe, counts, updatedAt }));
+    return JSON.stringify(await buildShare({ profile, entries, basics: this.basics }, new Date(this.now())));
+  }
+
+  /** Geteilte Sammlung einer anderen Person hinzufügen oder aktualisieren (gleiche Person = ersetzen). */
+  async importShare(text) {
+    const r = await parseShare(text);
+    if (!r.ok) return r;
+    const own = await this.getProfile();
+    if (r.profile.id === own.id) return { ok: false, errors: ['Das ist deine eigene Sammlung'] };
+    const entry = { id: r.profile.id, name: r.profile.name, entries: r.entries, basics: r.basics, exportedAt: r.exportedAt, importedAt: this.now() };
+    const i = this.linked.findIndex((p) => p.id === entry.id);
+    const updated = i >= 0;
+    if (updated) this.linked[i] = entry; else this.linked.push(entry);
+    if (this.linked.length > 10) return { ok: false, errors: ['Höchstens 10 verbundene Sammlungen'] };
+    await this.storage.put('meta', { key: 'linked', value: this.linked });
+    if (Object.keys(r.basics).length) await this.resolveBasicIds().catch(() => {});
+    this._view = null; this._ownView = null;
+    this.bus.emit('collection', null);
+    return { ok: true, updated, profile: r.profile, cards: r.entries.length };
+  }
+
+  async removeLinked(id) {
+    this.linked = this.linked.filter((p) => p.id !== id);
+    await this.storage.put('meta', { key: 'linked', value: this.linked });
+    this._view = null; this._ownView = null;
+    this.bus.emit('collection', null);
+  }
+
+  /** Wer aus den verbundenen Sammlungen hat diesen Druck? [{ name, counts }] */
+  linkedCountsFor(printId) {
+    const out = [];
+    for (const p of this.linked) {
+      const e = p.entries.find((x) => x.id === printId);
+      if (e && totalOf(e) > 0) out.push({ name: p.name, counts: e.counts });
+    }
+    return out;
+  }
+
+  /** Wer aus den verbundenen Sammlungen hat diese Karte (egal welcher Druck/welches Set)? [{ name, copies }] */
+  linkedCopiesFor(identity) {
+    const out = [];
+    for (const p of this.linked) {
+      let copies = p.entries.filter((x) => x.identity === identity).reduce((s, e) => s + totalOf(e), 0);
+      for (const b of BASIC_LANDS) if (this.basicIds[b.key] === identity) copies += p.basics[b.key] || 0;
+      if (copies > 0) out.push({ name: p.name, copies });
+    }
+    return out;
+  }
+
+  // ---------- Ganze Sammlung als Liste exportieren ----------
+  /**
+   * @param {'text'|'csv'} format  text = "4 Lightning Bolt" (alle Varianten zusammengefasst), csv = je Druck und Finish
+   * @param {'own'|'all'} scope    nur meine oder inkl. verbundener Sammlungen
+   */
+  exportCollectionList({ format = 'text', scope = 'own' } = {}) {
+    const col = scope === 'all' ? this.view() : this.ownView();
+    const entries = col.toArray();
+    const nameOf = (e) => String(e.name || '').split(' // ')[0] || null;
+    if (format === 'csv') {
+      const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      const rows = ['Count,Name,Edition,Collector Number,Foil'];
+      const sorted = entries.filter(nameOf).sort((a, b) => nameOf(a).localeCompare(nameOf(b)) || String(a.set).localeCompare(String(b.set)));
+      for (const e of sorted) {
+        for (const [f, label] of [['nonfoil', ''], ['foil', 'foil'], ['etched', 'etched']]) {
+          const n = e.counts[f] || 0;
+          if (n > 0) rows.push([n, q(nameOf(e)), e.basic ? '' : e.set, e.basic ? '' : q(e.cn), label].join(','));
+        }
+      }
+      return rows.join('\n') + '\n';
+    }
+    const byName = new Map();
+    for (const e of entries) {
+      const n = nameOf(e);
+      if (!n) continue;
+      byName.set(n, (byName.get(n) || 0) + totalOf(e));
+    }
+    return [...byName.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([n, c]) => `${c} ${n}`).join('\n') + '\n';
+  }
+
   // ---------- Decks ----------
   async listDecks() {
     return (await this.storage.getAll('decks')).sort((a, b) => b.updatedAt - a.updatedAt);
@@ -475,7 +640,7 @@ export class Repository {
 
   /** Anzahl Exemplare einer Karte in der Sammlung (alle Varianten und Sets zusammen). */
   ownedCopies(identity) {
-    const slot = this.collection.identityIndex().get(identity);
+    const slot = this.view().identityIndex().get(identity);
     return slot ? slot.total : 0;
   }
 
@@ -595,7 +760,7 @@ export class Repository {
   async exportJson() {
     const packs = (await this.storage.getAll('packs')).map(({ pid, ...rest }) => rest);
     const decks = await this.storage.getAll('decks');
-    const doc = await buildExport({ entries: this.collection.toArray(), packs, settings: this.settings, decks }, new Date(this.now()));
+    const doc = await buildExport({ entries: this.collection.toArray(), packs, settings: this.settings, decks, basics: this.basics }, new Date(this.now()));
     return JSON.stringify(doc, null, 1);
   }
 
@@ -603,7 +768,7 @@ export class Repository {
   async importJson(text, mode = 'merge') {
     const result = await parseImport(text);
     if (!result.ok) return result;
-    const { entries, packs, settings, decks = [] } = result.data;
+    const { entries, packs, settings, decks = [], basics = {} } = result.data;
     if (mode === 'replace') {
       await this.storage.clear('collection');
       await this.storage.clear('packs');
@@ -625,6 +790,10 @@ export class Repository {
     await this.storage.putMany('collection', merged);
     await this.storage.putMany('packs', packs);
     await this.storage.putMany('decks', decks);
+    if (Object.keys(basics).length) {
+      this.basics = mode === 'replace' ? basics : sanitizeBasicCounts(Object.fromEntries(BASIC_LANDS.map((b) => [b.key, Math.max(this.basics[b.key] || 0, basics[b.key] || 0)])));
+      await this.storage.put('meta', { key: 'basics', value: this.basics });
+    } else if (mode === 'replace') { this.basics = {}; await this.storage.delete('meta', 'basics'); }
     if (decks.length) this.bus.emit('decks', null);
     if (mode === 'replace') await this.updateSettings(settings);
     this.bus.emit('collection', null);
@@ -653,6 +822,7 @@ export class Repository {
     await this.storage.clear('meta');
     this.collection = new Collection();
     this.settings = { ...DEFAULT_SETTINGS };
+    this.basics = {}; this.basicIds = {}; this.profile = null; this.linked = []; this._view = null; this._ownView = null;
     this.bus.emit('collection', null);
     this.bus.emit('settings', this.settings);
   }

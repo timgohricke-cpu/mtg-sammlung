@@ -4,6 +4,7 @@ import { h, fill } from '../dom.js';
 import { progressBar } from '../components/overlay.js';
 import { installBanner } from '../components/installBanner.js';
 import { startPackageDownload } from '../components/packageLoader.js';
+import { basicsPanel } from '../components/basicsPanel.js';
 import { sanitizeSearch, safeImageUrl } from '../../core/security.js';
 import { SET_TYPE_LABEL } from '../../config.js';
 
@@ -24,6 +25,7 @@ export function mount(container, ctx) {
 
   container.append(
     installBanner(ctx),
+    basicsPanel(ctx),
     h('div', { class: 'toolbar' }, search, h('div', { class: 'row' }, loadedToggle, dlBtn)),
     dlStatus, summary, list);
 
@@ -85,7 +87,8 @@ export function mount(container, ctx) {
       (!onlyLoaded || repo.isSetLoaded(set.code)) &&
       (!query || set.name.toLowerCase().includes(query) || set.code.includes(query)));
     const loaded = all.filter(({ set }) => repo.isSetLoaded(set.code)).length;
-    summary.textContent = `${all.length} Sets · ${loaded} geladen · ${repo.collection.uniqueIdentities()} verschiedene Karten · ${repo.collection.totalCopies()} Exemplare`;
+    const v = repo.view();
+    summary.textContent = `${all.length} Sets · ${loaded} geladen · ${v.uniqueIdentities()} verschiedene Karten · ${v.totalCopies()} Exemplare${repo.linked.length && repo.settings.showLinked !== false ? ' (gemeinsam)' : ''}`;
     const frag = document.createDocumentFragment();
     for (const r of rows) frag.append(row(r));
     fill(list, frag);

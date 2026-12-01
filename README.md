@@ -28,6 +28,9 @@ fehlende Karten ausgegraut, Varianten per Antippen, Fortschritt je Set und über
 | Testmodus | Eigenes Deck gegen feste Gegner (je Farbe einer), reproduzierbar, ohne zielende Zauber |
 | Wöchentliche Updates | Neue Sets mit Bildern, Bannlisten, Legalitäten, Preise – automatisch beim Öffnen, wenn eine Woche vergangen ist |
 | Android-App per Klick | „App installieren“-Knopf (Chrome), eigenes Icon in Mythic-Orange |
+| Sammlungen verbinden | Eigene Sammlung als Datei teilen, Partner fügt sie hinzu → gemeinsame Ansicht (👥 = nur beim Partner) |
+| Ganze Sammlung exportieren | Liste „4 Kartenname“ oder CSV (Set, Nummer, Foil) – für Deckbau in anderen Apps |
+| Standardländer mit Anzahl | Eingeben/erhöhen/verringern, unabhängig vom Set; in jedem Set als gesammelt gezählt |
 | 2–4 Booster am Tag, langsam aufbauen | „Booster öffnen“: Karten per Sammlernummer oder Name schnell erfassen, Tagesziel und Hinweis bei Erreichen |
 
 Außerdem kann man die Sammlung als JSON exportieren und importieren (mit Prüfsumme), sie funktioniert offline,

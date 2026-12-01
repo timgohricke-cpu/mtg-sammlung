@@ -33,7 +33,10 @@ spielen und nicht in Sammelbüchern suchen: Die App ist das Verzeichnis, die Kar
 14. **Wöchentliches Update** (`runWeeklyUpdate`): neue Sets mit Bildern, Bannlisten, Legalitäten, Preise, in Etappen.
 15. **Android zuerst:** „App installieren“-Knopf; das App-Icon ist ein eigenes Motiv in Mythic-Orange (das Magic-Logo ist eine Marke von Wizards of the Coast und wird nicht verwendet).
 16. **Speicher klein halten:** kompaktes Format (`core/codec.js`), nur deutsche Texte/Bilder (Englisch nur als Ersatz). Alle Karten kommen beim ersten Start aus dem wöchentlich gebauten Kartenpaket (`tools/build-data.mjs`, Workflow `.github/workflows/pages.yml`, Pages-Quelle „GitHub Actions“). Ohne Paket fällt die App auf einzelne Scryfall-Abfragen zurück. Codec-Änderungen: `CODEC_VERSION`/`CARD_DATA_VERSION` erhöhen.
-17. **Booster-Modus:** schnelles Erfassen per Sammlernummer oder Name, Tagesziel (Standard 4, „langsam aufbauen“).
+17. **Standardländer** (`core/basics.js`): Anzahl je Land unabhängig vom Set (meta `basics`), zählen über ihre Karten-Identität in allen Sets.
+18. **Verbundene Sammlungen:** Teilen-Datei (`buildShare`/`parseShare`, Prüfsumme, feste Profil-ID), gespeichert in meta `linked`. Angezeigt wird `repo.view()` (eigene + Standardländer + verbundene), bearbeitet wird nur `repo.collection`. Keine Server, keine Konten.
+19. **Sammlungsliste:** `exportCollectionList` (Text „4 Name“ oder CSV), englische Namen.
+20. **Booster-Modus:** schnelles Erfassen per Sammlernummer oder Name, Tagesziel (Standard 4, „langsam aufbauen“).
 
 ## Technische Regeln
 

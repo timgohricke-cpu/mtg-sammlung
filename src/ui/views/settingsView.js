@@ -2,6 +2,7 @@
 import { h, fill } from '../dom.js';
 import { installBanner } from '../components/installBanner.js';
 import { progressBar } from '../components/overlay.js';
+import { shareOrDownload } from '../share.js';
 import { APP_VERSION, LIMITS, SET_TYPE_LABEL } from '../../config.js';
 import { clampInt } from '../../core/security.js';
 
@@ -128,8 +129,78 @@ export function mount(container, ctx) {
   });
   renderUpd();
 
+  // --- Sammlungen verbinden ---
+  const nameInput = h('input', { class: 'input', type: 'text', maxlength: '30', placeholder: 'z. B. Tim', 'aria-label': 'Dein Name', autocomplete: 'off' });
+  repo.getProfile().then((p) => { nameInput.value = p.name || ''; });
+  nameInput.addEventListener('change', async () => { const p = await repo.setProfileName(nameInput.value); nameInput.value = p.name; });
+  const shareBtn = h('button', { class: 'btn btn-primary', type: 'button', text: '📤 Meine Sammlung teilen' });
+  shareBtn.addEventListener('click', async () => {
+    if (!nameInput.value.trim()) { toast('Bitte zuerst deinen Namen eintragen.', { type: 'error' }); nameInput.focus(); return; }
+    await repo.setProfileName(nameInput.value);
+    const json = await repo.exportShare();
+    const r = await shareOrDownload(json, `mtg-sammlung-${repo.profile.name}.json`, 'application/json');
+    if (r !== 'cancelled') toast('Schick die Datei an die Person, mit der du die Sammlung verbinden willst (z. B. per WhatsApp).', { duration: 6000 });
+  });
+  const linkInput = h('input', { type: 'file', accept: 'application/json,.json', class: 'visually-hidden' });
+  const linkBtn = h('button', { class: 'btn', type: 'button', text: '📥 Geteilte Sammlung hinzufügen', on: { click: () => linkInput.click() } });
+  linkInput.addEventListener('change', async () => {
+    const file = linkInput.files && linkInput.files[0];
+    linkInput.value = '';
+    if (!file) return;
+    if (file.size > LIMITS.maxImportBytes) { toast('Datei ist zu groß', { type: 'error' }); return; }
+    const r = await repo.importShare(await file.text());
+    if (!r.ok) { toast(r.errors.join(' · '), { type: 'error', duration: 6000 }); return; }
+    toast(`${r.updated ? 'Aktualisiert' : 'Verbunden'}: Sammlung von ${r.profile.name} (${r.cards} Einträge)`);
+    renderLinked();
+  });
+  const showLinked = h('input', { type: 'checkbox', checked: s.showLinked !== false });
+  showLinked.addEventListener('change', () => repo.updateSettings({ showLinked: showLinked.checked }));
+  const linkedList = h('div', { class: 'linked-list' });
+  function renderLinked() {
+    fill(linkedList, repo.linked.length ? repo.linked.map((p) => h('div', { class: 'linked-row' },
+      h('span', { 'aria-hidden': 'true', text: '👥' }),
+      h('div', { class: 'grow' }, h('strong', { text: p.name }),
+        h('span', { class: 'muted small', text: `${p.entries.length} Einträge · Stand ${p.exportedAt ? new Date(p.exportedAt).toLocaleString('de-DE') : '–'}` })),
+      h('button', { class: 'btn btn-small btn-danger', type: 'button', text: 'Trennen', on: { click: async () => {
+        const ok = await ctx.confirm({ title: 'Verbindung trennen?', text: `Die Sammlung von ${p.name} wird nicht mehr angezeigt. Deine eigene Sammlung bleibt unverändert.`, confirmLabel: 'Trennen', danger: true });
+        if (ok) { await repo.removeLinked(p.id); renderLinked(); }
+      } } })))
+      : h('p', { class: 'muted small', text: 'Noch keine Sammlung verbunden.' }));
+  }
+  renderLinked();
+
+  // --- Ganze Sammlung als Liste exportieren ---
+  const listFormat = h('select', { class: 'select', 'aria-label': 'Format der Liste' },
+    h('option', { value: 'text', text: 'Liste „4 Kartenname“ (z. B. Moxfield, Archidekt)' }),
+    h('option', { value: 'csv', text: 'CSV mit Set, Nummer und Foil' }));
+  const listScope = h('select', { class: 'select', 'aria-label': 'Welche Karten' },
+    h('option', { value: 'own', text: 'Nur meine Karten' }),
+    h('option', { value: 'all', text: 'Gemeinsam mit verbundenen Sammlungen' }));
+  const listOut = () => repo.exportCollectionList({ format: listFormat.value, scope: listScope.value });
+  const copyList = h('button', { class: 'btn', type: 'button', text: 'Kopieren' });
+  copyList.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(listOut()); toast('Sammlungsliste kopiert'); } catch { toast('Kopieren nicht möglich – bitte „Teilen/Speichern“ nutzen', { type: 'error' }); }
+  });
+  const fileList = h('button', { class: 'btn btn-primary', type: 'button', text: 'Teilen / Speichern' });
+  fileList.addEventListener('click', () => {
+    const csv = listFormat.value === 'csv';
+    shareOrDownload(listOut(), `mtg-sammlung-liste-${new Date().toISOString().slice(0, 10)}.${csv ? 'csv' : 'txt'}`, csv ? 'text/csv' : 'text/plain');
+  });
+
   container.append(
     installBanner(ctx),
+    h('section', { class: 'card-section' },
+      h('h2', { text: 'Sammlungen verbinden' }),
+      h('p', { class: 'muted small', text: 'Teile deine Sammlung als Datei (z. B. per WhatsApp). Die andere Person fügt sie hier hinzu – dann seht ihr eure Karten gemeinsam. Für den neuesten Stand einfach erneut teilen und hinzufügen; es wird aktualisiert, nicht doppelt gezählt.' }),
+      h('label', { class: 'field' }, h('span', { text: 'Dein Name' }), nameInput),
+      h('div', { class: 'row wrap' }, shareBtn, linkBtn, linkInput),
+      linkedList,
+      h('label', { class: 'check' }, showLinked, h('span', { text: 'Verbundene Sammlungen mit anzeigen (gemeinsame Ansicht)' }))),
+    h('section', { class: 'card-section' },
+      h('h2', { text: 'Sammlung als Liste exportieren' }),
+      h('p', { class: 'muted small', text: 'Alle gesammelten Karten (inkl. Standardländer) als Liste – zum Deckbauen in anderen Apps oder Webseiten. Englische Kartennamen, damit jede Seite sie erkennt.' }),
+      h('div', { class: 'row wrap' }, listFormat, listScope),
+      h('div', { class: 'row wrap' }, fileList, copyList)),
     h('section', { class: 'card-section' },
       h('h2', { text: 'Aktualisierung' }),
       h('label', { class: 'check' }, autoBox, h('span', { text: 'Wöchentlich automatisch aktualisieren (neue Sets mit Bildern, Bannlisten, Legalitäten, Preise)' })),
