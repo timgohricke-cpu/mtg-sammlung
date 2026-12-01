@@ -170,8 +170,10 @@ async function main() {
     chunks = decodeStream(createReadStream(args.input));
   } else {
     const bulk = await getJson('https://api.scryfall.com/bulk-data');
-    const all = bulk.data.find((b) => b.type === 'all_cards');
-    if (!all || !/^https:\/\/data\.scryfall\.io\//.test(all.download_uri)) throw new Error('all_cards nicht gefunden');
+    const list = Array.isArray(bulk.data) ? bulk.data : [];
+    console.log('Massendaten bei Scryfall:', list.map((b) => `${b.type} → ${b.download_uri} (${Math.round((b.size || 0) / 1048576)} MB)`).join(' | '));
+    const all = list.find((b) => b.type === 'all_cards');
+    if (!all || !/^https:\/\/([a-z0-9-]+\.)*scryfall\.(io|com)\//.test(String(all.download_uri))) throw new Error('all_cards nicht gefunden');
     console.log(`Lade ${all.download_uri} (${Math.round(all.size / 1048576)} MB, Stand ${all.updated_at})`);
     const res = await fetch(all.download_uri, { headers: { 'User-Agent': UA } });
     if (!res.ok || !res.body) throw new Error('Download fehlgeschlagen: ' + res.status);
