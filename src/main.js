@@ -1,0 +1,58 @@
+// Einstiegspunkt: Sicherheitsprüfungen, Speicher öffnen, App starten, Service Worker registrieren.
+import { isFramed } from './core/security.js';
+import { openStorage } from './data/storage.js';
+import { createScryfallClient } from './data/scryfall.js';
+import { Repository } from './data/repository.js';
+import { createApp } from './ui/app.js';
+import { toast } from './ui/components/overlay.js';
+
+async function boot() {
+  const root = document.getElementById('app');
+
+  // Clickjacking-Schutz: In fremden Frames nicht starten.
+  if (isFramed(window)) {
+    root.textContent = 'Diese App kann aus Sicherheitsgründen nicht in einem fremden Rahmen angezeigt werden.';
+    return;
+  }
+
+  const { adapter, persistent } = await openStorage();
+  const repo = await new Repository({ storage: adapter, api: createScryfallClient() }).init();
+  createApp({ root, repo });
+
+  if (!persistent) toast('Privater Modus: Deine Sammlung wird beim Schließen nicht gespeichert.', { type: 'error', duration: 8000 });
+  window.addEventListener('offline', () => toast('Offline – bereits geladene Sets funktionieren weiter.'));
+  window.addEventListener('online', () => toast('Wieder online.'));
+
+  registerServiceWorker();
+}
+
+function registerServiceWorker() {
+  if (!('serviceWorker' in navigator) || !window.isSecureContext) return;
+  navigator.serviceWorker.register('./sw.js', { scope: './' }).then((reg) => {
+    reg.addEventListener('updatefound', () => {
+      const worker = reg.installing;
+      if (!worker) return;
+      worker.addEventListener('statechange', () => {
+        if (worker.state === 'installed' && navigator.serviceWorker.controller) {
+          toast('Neue Version verfügbar', {
+            duration: 0,
+            action: { label: 'Aktualisieren', fn: () => worker.postMessage({ type: 'SKIP_WAITING' }) },
+          });
+        }
+      });
+    });
+  }).catch((err) => console.warn('Service Worker nicht registriert', err));
+
+  let reloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (reloading) return;
+    reloading = true;
+    window.location.reload();
+  });
+}
+
+boot().catch((err) => {
+  console.error(err);
+  const root = document.getElementById('app');
+  if (root) root.textContent = 'Die App konnte nicht gestartet werden. Bitte Seite neu laden.';
+});

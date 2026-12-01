@@ -1,0 +1,110 @@
+// Kartenraster mit stückweisem Nachladen (für Listen mit tausenden Karten) und gezielter Aktualisierung einzelner Kacheln.
+import { h, clear } from '../dom.js';
+import { LIMITS } from '../../config.js';
+
+/** Berechnet, wie eine Kachel aussehen soll. Reine Funktion – wird auch in den Tests geprüft. */
+export function tileState(group, collection, settings, contextSet = null) {
+  const owned = collection.ownsIdentity(group.identity);
+  const best = owned ? collection.bestOwned(group.identity, contextSet) : null;
+  const anyBest = owned && !best ? collection.bestOwned(group.identity) : best;
+  let img = group.standard.img ? group.standard.img.s : null;
+  let finish = null;
+  if (owned && settings.imageMode === 'best' && best) {
+    const p = group.prints.find((x) => x.id === best.entry.id);
+    img = (p && p.img ? p.img.s : best.entry.img) || img;
+    finish = best.finish;
+  }
+  const slot = collection.identityIndex().get(group.identity);
+  return {
+    owned,
+    ownedElsewhere: owned && contextSet !== null && !best,
+    elsewhereSet: owned && contextSet !== null && !best && anyBest ? anyBest.entry.set : null,
+    copies: slot ? slot.total : 0,
+    special: collection.ownsSpecial(group.identity),
+    foil: finish === 'foil' || finish === 'etched',
+    img,
+    placeholder: !owned && settings.missingStyle === 'placeholder',
+  };
+}
+
+export function renderTile(group, state, onOpen) {
+  const label = `${group.name}${state.owned ? ', gesammelt' : ', fehlt'}`;
+  const tile = h('button', {
+    class: ['tile', state.owned ? 'owned' : 'missing', state.foil && 'foil', state.placeholder && 'placeholder'],
+    type: 'button', 'aria-label': label, dataset: { identity: group.identity },
+  });
+  if (state.placeholder || !state.img) {
+    tile.append(h('div', { class: 'tile-placeholder' },
+      h('span', { class: 'ph-name', text: group.name }),
+      h('span', { class: 'ph-meta', text: `${group.set.toUpperCase()} #${group.cn}` })));
+  } else {
+    tile.append(h('img', { src: state.img, alt: group.name, loading: 'lazy', decoding: 'async', width: '146', height: '204', referrerpolicy: 'no-referrer' }));
+    if (!state.owned) tile.append(h('div', { class: 'veil', 'aria-hidden': 'true' }));
+  }
+  const badges = h('div', { class: 'badges' });
+  if (state.owned) badges.append(h('span', { class: 'badge badge-ok', text: state.copies > 1 ? `✓ ${state.copies}` : '✓' }));
+  if (state.special) badges.append(h('span', { class: 'badge badge-special', text: '★', title: 'Besondere Variante vorhanden' }));
+  if (state.elsewhereSet) badges.append(h('span', { class: 'badge badge-else', text: state.elsewhereSet.toUpperCase(), title: 'In anderem Set gesammelt' }));
+  tile.append(badges);
+  tile.addEventListener('click', () => onOpen(group));
+  return tile;
+}
+
+/**
+ * @param {object} o
+ * @param {Array} o.groups  bereits gefilterte, sortierte Gruppen
+ * @param {Function} o.stateOf  (group) => tileState
+ * @param {Function} o.onOpen
+ */
+export function cardGrid({ groups, stateOf, onOpen }) {
+  const grid = h('div', { class: 'grid', role: 'list' });
+  const sentinel = h('div', { class: 'sentinel', 'aria-hidden': 'true' });
+  const wrap = h('div', { class: 'grid-wrap' }, grid, sentinel);
+  const tiles = new Map();
+  let rendered = 0;
+  let observer = null;
+
+  function renderMore() {
+    const end = Math.min(groups.length, rendered + LIMITS.gridChunk);
+    const frag = document.createDocumentFragment();
+    for (let i = rendered; i < end; i++) {
+      const g = groups[i];
+      const t = renderTile(g, stateOf(g), onOpen);
+      t.setAttribute('role', 'listitem');
+      tiles.set(g.identity, { tile: t, group: g });
+      frag.append(t);
+    }
+    grid.append(frag);
+    rendered = end;
+    if (rendered >= groups.length && observer) observer.disconnect();
+  }
+
+  if (groups.length === 0) {
+    grid.append(h('p', { class: 'empty', text: 'Keine Karten für diese Auswahl.' }));
+  } else {
+    renderMore();
+    if (typeof IntersectionObserver !== 'undefined') {
+      observer = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) renderMore(); }, { rootMargin: '800px' });
+      observer.observe(sentinel);
+    } else {
+      while (rendered < groups.length) renderMore();
+    }
+  }
+
+  return {
+    el: wrap,
+    /** Aktualisiert eine Kachel (oder alle, wenn identity null ist), ohne die Liste neu aufzubauen. */
+    update(identity = null) {
+      const targets = identity ? [tiles.get(identity)].filter(Boolean) : [...tiles.values()];
+      for (const t of targets) {
+        const fresh = renderTile(t.group, stateOf(t.group), onOpen);
+        fresh.setAttribute('role', 'listitem');
+        t.tile.replaceWith(fresh);
+        t.tile = fresh;
+      }
+    },
+    get renderedCount() { return rendered; },
+    renderAll() { while (rendered < groups.length) renderMore(); },
+    destroy() { if (observer) observer.disconnect(); clear(grid); },
+  };
+}

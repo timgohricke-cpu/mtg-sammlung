@@ -1,0 +1,139 @@
+// Einstellungen, Sicherung (Export/Import), Speicher und Datenschutz.
+import { h } from '../dom.js';
+import { APP_VERSION, LIMITS, SET_TYPE_LABEL } from '../../config.js';
+import { clampInt } from '../../core/security.js';
+
+function radioGroup(name, label, options, value, onChange) {
+  return h('fieldset', { class: 'field' },
+    h('legend', { text: label }),
+    options.map((o) => {
+      const input = h('input', { type: 'radio', name, value: o.value, checked: o.value === value });
+      input.addEventListener('change', () => { if (input.checked) onChange(o.value); });
+      return h('label', { class: 'radio' }, input, h('span', { text: o.label }));
+    }));
+}
+
+export function mount(container, ctx) {
+  const { repo, toast } = ctx;
+  ctx.setTitle('Einstellungen');
+  const s = repo.settings;
+
+  const typeBoxes = Object.entries(SET_TYPE_LABEL).map(([type, label]) => {
+    const box = h('input', { type: 'checkbox', checked: !(s.hiddenSetTypes || []).includes(type) });
+    box.addEventListener('change', () => {
+      const hidden = new Set(repo.settings.hiddenSetTypes || []);
+      if (box.checked) hidden.delete(type); else hidden.add(type);
+      repo.updateSettings({ hiddenSetTypes: [...hidden] });
+    });
+    return h('label', { class: 'check' }, box, h('span', { text: label }));
+  });
+
+  const goal = h('input', { class: 'input input-narrow', type: 'number', min: '1', max: '36', value: String(s.dailyPackGoal), 'aria-label': 'Booster pro Tag' });
+  goal.addEventListener('change', () => { const v = clampInt(goal.value, 1, 36); goal.value = String(v); repo.updateSettings({ dailyPackGoal: v }); });
+
+  // --- Sicherung ---
+  const exportBtn = h('button', { class: 'btn btn-primary', type: 'button', text: 'Sammlung exportieren' });
+  exportBtn.addEventListener('click', async () => {
+    const json = await repo.exportJson();
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `mtg-sammlung-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    toast('Sicherung erstellt');
+  });
+
+  const fileInput = h('input', { type: 'file', accept: 'application/json,.json', class: 'visually-hidden', id: 'import-file' });
+  const importMode = h('select', { class: 'select', 'aria-label': 'Importmodus' },
+    h('option', { value: 'merge', text: 'Zusammenführen (höhere Anzahl gewinnt)' }),
+    h('option', { value: 'replace', text: 'Ersetzen (aktuelle Sammlung überschreiben)' }));
+  const importBtn = h('button', { class: 'btn', type: 'button', text: 'Sicherung importieren…', on: { click: () => fileInput.click() } });
+  fileInput.addEventListener('change', async () => {
+    const file = fileInput.files && fileInput.files[0];
+    fileInput.value = '';
+    if (!file) return;
+    if (file.size > LIMITS.maxImportBytes) { toast('Datei ist zu groß', { type: 'error' }); return; }
+    if (importMode.value === 'replace') {
+      const ok = await ctx.confirm({ title: 'Sammlung ersetzen?', text: 'Deine aktuelle Sammlung wird durch die Sicherung ersetzt.', confirmLabel: 'Ersetzen', danger: true });
+      if (!ok) return;
+    }
+    const result = await repo.importJson(await file.text(), importMode.value);
+    if (!result.ok) toast(result.errors.join(' · '), { type: 'error', duration: 6000 });
+    else toast(`${result.data.entries.length} Einträge importiert${result.errors.length ? ' · ' + result.errors.join(' · ') : ''}`);
+  });
+
+  // --- Speicher ---
+  const storageInfo = h('p', { class: 'muted', text: 'Speicher wird ermittelt…' });
+  async function renderStorage() {
+    const nav = globalThis.navigator;
+    if (!nav || !nav.storage || !nav.storage.estimate) { storageInfo.textContent = 'Speicherinfo nicht verfügbar.'; return; }
+    const { usage = 0, quota = 0 } = await nav.storage.estimate();
+    const persisted = nav.storage.persisted ? await nav.storage.persisted() : false;
+    storageInfo.textContent = `Belegt: ${(usage / 1048576).toFixed(1)} MB von ${(quota / 1048576).toFixed(0)} MB · ${persisted ? 'dauerhaft geschützt' : 'Browser darf bei Platzmangel löschen'}`;
+  }
+  const persistBtn = h('button', { class: 'btn', type: 'button', text: 'Speicher dauerhaft schützen' });
+  persistBtn.addEventListener('click', async () => {
+    const ok = globalThis.navigator?.storage?.persist ? await navigator.storage.persist() : false;
+    toast(ok ? 'Speicher ist jetzt geschützt' : 'Der Browser hat das abgelehnt – installiere die App auf dem Startbildschirm und versuche es erneut');
+    renderStorage();
+  });
+
+  const clearCacheBtn = h('button', { class: 'btn', type: 'button', text: 'Kartendaten-Cache leeren' });
+  clearCacheBtn.addEventListener('click', async () => {
+    const ok = await ctx.confirm({ title: 'Cache leeren?', text: 'Geladene Set-Daten werden gelöscht und bei Bedarf neu geladen. Deine Sammlung bleibt erhalten.', confirmLabel: 'Leeren' });
+    if (!ok) return;
+    await repo.clearCache();
+    toast('Cache geleert');
+    renderStorage();
+  });
+
+  const wipeBtn = h('button', { class: 'btn btn-danger', type: 'button', text: 'Alles löschen' });
+  wipeBtn.addEventListener('click', async () => {
+    const ok = await ctx.confirm({
+      title: 'Wirklich alles löschen?',
+      text: 'Sammlung, Booster-Verlauf, Einstellungen und Cache werden unwiderruflich gelöscht. Exportiere vorher eine Sicherung!',
+      confirmLabel: 'Endgültig löschen', danger: true, requireText: 'LÖSCHEN',
+    });
+    if (!ok) return;
+    await repo.wipeAll();
+    toast('Alle Daten gelöscht');
+    ctx.navigate('#/sets');
+  });
+
+  container.append(
+    h('section', { class: 'card-section' },
+      h('h2', { text: 'Anzeige' }),
+      radioGroup('imageMode', 'Bild bei gesammelten Karten', [
+        { value: 'best', label: 'Seltenste eigene Variante zeigen (z. B. Foil, Full Art)' },
+        { value: 'standard', label: 'Immer die Standardversion zeigen' },
+      ], s.imageMode, (v) => repo.updateSettings({ imageMode: v })),
+      radioGroup('missingStyle', 'Fehlende Karten', [
+        { value: 'grey', label: 'Bild ausgegraut anzeigen' },
+        { value: 'placeholder', label: 'Nur Platzhalter mit Name' },
+      ], s.missingStyle, (v) => repo.updateSettings({ missingStyle: v })),
+      h('label', { class: 'field' }, h('span', { text: 'Booster pro Tag (Ziel)' }), goal)),
+    h('section', { class: 'card-section' },
+      h('h2', { text: 'Angezeigte Set-Typen' }),
+      h('div', { class: 'checks' }, typeBoxes)),
+    h('section', { class: 'card-section' },
+      h('h2', { text: 'Sicherung' }),
+      h('p', { class: 'muted', text: 'Deine Sammlung liegt nur auf diesem Gerät. Exportiere regelmäßig eine Sicherung.' }),
+      h('div', { class: 'row wrap' }, exportBtn),
+      h('div', { class: 'row wrap' }, importMode, importBtn, fileInput)),
+    h('section', { class: 'card-section' },
+      h('h2', { text: 'Speicher & Datenschutz' }),
+      storageInfo,
+      h('div', { class: 'row wrap' }, persistBtn, clearCacheBtn, wipeBtn),
+      h('p', { class: 'muted small', text: 'Keine Konten, kein Tracking, keine Werbung. Die App spricht nur mit api.scryfall.com (Kartendaten) und lädt Bilder von cards.scryfall.io / svgs.scryfall.io.' })),
+    h('section', { class: 'card-section' },
+      h('h2', { text: 'Über' }),
+      h('p', { class: 'small', text: `MTG Sammlung ${APP_VERSION}` }),
+      h('p', { class: 'muted small', text: 'Inoffizielle Fan-App, nicht von Wizards of the Coast unterstützt oder genehmigt. Magic: The Gathering, Kartenbilder und -texte ™ & © Wizards of the Coast. Kartendaten und Bilder bereitgestellt von Scryfall.' }),
+      h('a', { class: 'small', href: 'https://scryfall.com/docs/api', text: 'Scryfall API' })),
+  );
+  renderStorage();
+  return () => {};
+}
+

@@ -1,0 +1,85 @@
+// App-Hülle: Kopfzeile, Navigation, Router. Neue Ansichten werden über registerRoute() eingehängt.
+import { h, clear, fill } from './dom.js';
+import { confirmDialog, toast, closeAllOverlays } from './components/overlay.js';
+import { openCardSheet } from './components/cardSheet.js';
+import * as setsView from './views/setsView.js';
+import * as setView from './views/setView.js';
+import * as allView from './views/allView.js';
+import * as packView from './views/packView.js';
+import * as settingsView from './views/settingsView.js';
+
+const routes = [];
+
+/** Registriert eine Ansicht. pattern: RegExp mit benannten Gruppen; view: Modul mit mount(container, ctx, params). */
+export function registerRoute({ pattern, view, nav }) {
+  routes.push({ pattern, view, nav });
+}
+
+registerRoute({ pattern: /^#\/sets$/, view: setsView, nav: 'sets' });
+registerRoute({ pattern: /^#\/set\/(?<code>[a-z0-9]{2,8})$/, view: setView, nav: 'sets' });
+registerRoute({ pattern: /^#\/all$/, view: allView, nav: 'all' });
+registerRoute({ pattern: /^#\/pack$/, view: packView, nav: 'pack' });
+registerRoute({ pattern: /^#\/settings$/, view: settingsView, nav: 'settings' });
+
+export const NAV_ITEMS = [
+  { key: 'sets', href: '#/sets', label: 'Sets', icon: '▦' },
+  { key: 'all', href: '#/all', label: 'Alle Karten', icon: '◫' },
+  { key: 'pack', href: '#/pack', label: 'Booster', icon: '✦' },
+  { key: 'settings', href: '#/settings', label: 'Einstellungen', icon: '⚙' },
+];
+
+export function matchRoute(hash) {
+  for (const r of routes) {
+    const m = r.pattern.exec(hash);
+    if (m) return { route: r, params: { ...(m.groups || {}) } };
+  }
+  return null;
+}
+
+export function createApp({ root, repo, win = window }) {
+  const title = h('h1', { class: 'app-title', text: 'MTG Sammlung' });
+  const back = h('a', { class: 'back', href: '#/sets', 'aria-label': 'Zurück', text: '‹' });
+  back.hidden = true;
+  const main = h('main', { id: 'main', tabindex: '-1' });
+  const nav = h('nav', { class: 'bottom-nav', 'aria-label': 'Hauptnavigation' },
+    NAV_ITEMS.map((n) => h('a', { href: n.href, dataset: { key: n.key } },
+      h('span', { class: 'nav-icon', 'aria-hidden': 'true', text: n.icon }), h('span', { text: n.label }))));
+  fill(root, h('header', { class: 'app-header' }, back, title), main, nav);
+
+  let cleanup = null;
+
+  const ctx = {
+    repo,
+    bus: repo.bus,
+    toast,
+    confirm: confirmDialog,
+    navigate: (hash) => { if (win.location.hash === hash) render(); else win.location.hash = hash; },
+    setTitle(text, backHref = null) {
+      title.textContent = text;
+      win.document.title = `${text} · MTG Sammlung`;
+      back.hidden = !backHref;
+      if (backHref) back.setAttribute('href', backHref);
+    },
+    openCard: (group, contextSet) => openCardSheet(ctx, { group, contextSet }),
+  };
+
+  function render() {
+    const hash = win.location.hash || '#/sets';
+    const match = matchRoute(hash);
+    if (!match) { win.location.hash = '#/sets'; return; }
+    closeAllOverlays();
+    if (cleanup) { try { cleanup(); } catch (err) { console.error(err); } }
+    clear(main);
+    for (const a of nav.querySelectorAll('a')) {
+      const active = a.dataset.key === match.route.nav;
+      a.classList.toggle('active', active);
+      if (active) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+    }
+    cleanup = match.route.view.mount(main, ctx, match.params) || null;
+    win.scrollTo?.(0, 0);
+  }
+
+  win.addEventListener('hashchange', render);
+  render();
+  return { ctx, render };
+}

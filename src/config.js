@@ -1,0 +1,65 @@
+// Zentrale Konfiguration. Alles, was sich zwischen Versionen ändern kann, steht hier.
+// Änderungen an Allowlists müssen auch in index.html (Content-Security-Policy) und sw.js nachgezogen werden.
+
+export const APP_VERSION = '1.0.0';
+
+/** Version des lokalen Datenbank-Schemas (IndexedDB). Bei Änderung Migration in data/storage.js ergänzen. */
+export const DB_NAME = 'mtg-sammlung';
+export const DB_VERSION = 1;
+
+/** Version des Export-/Backup-Formats. Bei Änderung Migration in core/schema.js ergänzen. */
+export const EXPORT_SCHEMA_VERSION = 1;
+
+export const API_BASE = 'https://api.scryfall.com';
+
+/** Nur diese Hosts dürfen per fetch() angesprochen werden. */
+export const ALLOWED_API_HOSTS = Object.freeze(['api.scryfall.com']);
+
+/** Nur Bilder von diesen Hosts werden angezeigt. */
+export const ALLOWED_IMAGE_HOSTS = Object.freeze(['cards.scryfall.io', 'svgs.scryfall.io']);
+
+export const NETWORK = Object.freeze({
+  /** Scryfall bittet um 50–100 ms Abstand zwischen Anfragen. */
+  minDelayMs: 110,
+  timeoutMs: 20000,
+  maxRetries: 4,
+  /** Größte akzeptierte API-Antwort (Bytes). Schutz vor Speicherüberlauf. */
+  maxResponseBytes: 8 * 1024 * 1024,
+  /** Sicherheitsgrenze für Seiten pro Set-Abfrage (175 Karten je Seite). */
+  maxPagesPerQuery: 60,
+});
+
+export const LIMITS = Object.freeze({
+  maxImportBytes: 15 * 1024 * 1024,
+  maxCountPerFinish: 9999,
+  maxSearchLength: 80,
+  gridChunk: 90,
+});
+
+/** Diese Set-Typen sind standardmäßig ausgeblendet (in den Einstellungen änderbar). */
+export const DEFAULT_HIDDEN_SET_TYPES = Object.freeze(['token', 'memorabilia', 'minigame']);
+
+export const DEFAULT_SETTINGS = Object.freeze({
+  /** 'standard' = immer Standardbild, 'best' = seltenste eigene Variante zeigen */
+  imageMode: 'best',
+  /** 'grey' = fehlende Karten grau, 'placeholder' = nur Platzhalter ohne Bild */
+  missingStyle: 'grey',
+  hiddenSetTypes: [...DEFAULT_HIDDEN_SET_TYPES],
+  /** Zielanzahl Booster pro Tag (aus dem Chat: 2–4) */
+  dailyPackGoal: 4,
+});
+
+export const RARITY_ORDER = Object.freeze({ common: 0, uncommon: 1, rare: 2, mythic: 3, special: 4, bonus: 5 });
+
+export const RARITY_LABEL = Object.freeze({
+  common: 'Common', uncommon: 'Uncommon', rare: 'Rare', mythic: 'Mythic', special: 'Special', bonus: 'Bonus',
+});
+
+export const SET_TYPE_LABEL = Object.freeze({
+  core: 'Grundset', expansion: 'Erweiterung', masters: 'Masters', alchemy: 'Alchemy', masterpiece: 'Masterpiece',
+  arsenal: 'Arsenal', from_the_vault: 'From the Vault', spellbook: 'Spellbook', premium_deck: 'Premium Deck',
+  duel_deck: 'Duel Deck', draft_innovation: 'Draft Innovation', treasure_chest: 'Treasure Chest',
+  commander: 'Commander', planechase: 'Planechase', archenemy: 'Archenemy', vanguard: 'Vanguard',
+  funny: 'Fun / Un-Set', starter: 'Starter', box: 'Box Set', promo: 'Promo', token: 'Token',
+  memorabilia: 'Memorabilia', minigame: 'Minigame', eternal: 'Eternal',
+});

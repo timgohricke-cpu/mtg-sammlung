@@ -1,0 +1,76 @@
+// Gruppiert Drucke zu "Karten" (eine Gruppe = eine Identität). Varianten hängen an der Gruppe.
+import { pickStandard, priceFor, standardFinish, compareCollectorNumbers } from './variants.js';
+
+/**
+ * @param {Array} prints  schlanke Drucke
+ * @param {'set'|'global'} mode  'set' = alle Drucke stammen aus einem Set; 'global' = über alle Sets
+ */
+export function buildGroups(prints, mode = 'set') {
+  const map = new Map();
+  for (const p of prints) {
+    let g = map.get(p.identity);
+    if (!g) { g = { identity: p.identity, prints: [] }; map.set(p.identity, g); }
+    g.prints.push(p);
+  }
+  const groups = [];
+  for (const g of map.values()) {
+    const standard = mode === 'set'
+      ? (g.prints.find((p) => p.isStandard) || pickStandard(g.prints))
+      : globalStandard(g.prints);
+    const sets = [...new Set(g.prints.map((p) => p.set))];
+    const released = g.prints.reduce((min, p) => (p.released && (!min || p.released < min) ? p.released : min), '');
+    const price = priceFor(standard, standardFinish(standard));
+    groups.push({
+      identity: g.identity,
+      name: standard.name,
+      prints: g.prints,
+      standard,
+      sets,
+      rarity: standard.rarity,
+      colors: standard.colors,
+      typeLine: standard.typeLine,
+      cmc: standard.cmc,
+      cn: standard.cn,
+      set: standard.set,
+      released,
+      price: price ? price.value : null,
+    });
+  }
+  return groups;
+}
+
+/** Schlanker Druck für Übersichten (Kachel + Filter), spart Speicher in der globalen Ansicht. */
+function miniPrint(p) {
+  return {
+    id: p.id, oracleId: p.oracleId, identity: p.identity, name: p.name, set: p.set, setName: p.setName, cn: p.cn,
+    rarity: p.rarity, released: p.released, colors: p.colors, typeLine: p.typeLine, cmc: p.cmc,
+    oracleText: p.oracleText, manaCost: p.manaCost, finishes: p.finishes, img: p.img, prices: p.prices, isStandard: !!p.isStandard,
+    artist: p.artist, scryfallUri: p.scryfallUri,
+  };
+}
+
+/** Zusammenfassung einer Gruppe für die globale Ansicht (wird in IndexedDB gespeichert). */
+export function summarize(group) {
+  return {
+    identity: group.identity, name: group.name, standard: miniPrint(group.standard), sets: [...group.sets],
+    rarity: group.rarity, colors: group.colors, typeLine: group.typeLine, cmc: group.cmc, cn: group.cn,
+    set: group.set, released: group.released, price: group.price, prints: [],
+  };
+}
+
+/** Führt eine bestehende Zusammenfassung mit einer neuen (aus einem weiteren Set) zusammen. */
+export function mergeSummary(existing, incoming) {
+  if (!existing) return incoming;
+  const sets = [...new Set([...existing.sets, ...incoming.sets])];
+  const released = [existing.released, incoming.released].filter(Boolean).sort()[0] || '';
+  const newer = (incoming.standard.released || '') > (existing.standard.released || '');
+  const base = newer ? incoming : existing;
+  return { ...base, sets, released };
+}
+
+/** Für die globale Ansicht: Standarddruck aus dem neuesten Set, in dem die Karte einen Standarddruck hat. */
+function globalStandard(prints) {
+  const standards = prints.filter((p) => p.isStandard);
+  const pool = standards.length ? standards : prints;
+  return [...pool].sort((a, b) => (b.released || '').localeCompare(a.released || '') || compareCollectorNumbers(a.cn, b.cn))[0] || pickStandard(prints);
+}
