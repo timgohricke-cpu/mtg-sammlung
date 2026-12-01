@@ -105,6 +105,14 @@ export function mount(container, ctx) {
   container.append(
     h('section', { class: 'card-section' },
       h('h2', { text: 'Anzeige' }),
+      radioGroup('cardLanguage', 'Kartensprache', [
+        { value: 'de', label: 'Deutsch (Englisch, wenn es keine deutsche Version gibt)' },
+        { value: 'en', label: 'Englisch' },
+      ], s.cardLanguage, (v) => repo.updateSettings({ cardLanguage: v })),
+      radioGroup('startMode', 'Beim Öffnen der App', [
+        { value: 'sets', label: 'Sets-Modus' },
+        { value: 'cards', label: 'Karten-Modus' },
+      ], s.startMode, (v) => repo.updateSettings({ startMode: v })),
       radioGroup('imageMode', 'Bild bei gesammelten Karten', [
         { value: 'best', label: 'Seltenste eigene Variante zeigen (z. B. Foil, Full Art)' },
         { value: 'standard', label: 'Immer die Standardversion zeigen' },

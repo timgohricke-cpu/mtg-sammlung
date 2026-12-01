@@ -1,41 +1,46 @@
-// Alle Karten über alle geladenen Sets – je Karte (identischer Regeltext) genau eine Kachel.
-import { h, clear, fill } from '../dom.js';
+// Karten-Modus (wie die Sammlung in MTG Arena): alle Karten aus allen geladenen Sets – je Karte mit identischem
+// Regeltext genau eine Kachel – mit Filtern nach Farbe, Manawert, Typ, Seltenheit, Schlüsselwort, Set und Status.
+import { h, fill } from '../dom.js';
 import { filterBar } from '../components/filterBar.js';
 import { cardGrid, tileState } from '../components/cardGrid.js';
 import { applyCriteria, defaultCriteria } from '../../core/filters.js';
 
-let remembered = { ...defaultCriteria(), status: 'missingOrStandard', sort: 'name' };
+let remembered = { ...defaultCriteria(), sort: 'cmc' };
 
 export function mount(container, ctx) {
   const { repo, bus } = ctx;
-  ctx.setTitle('Alle Karten');
+  ctx.setTitle('Karten');
   let groups = [];
   let grid = null;
   let criteria = remembered;
 
   const info = h('div', { class: 'info-box' });
   const gridHost = h('div');
-  container.append(info, filterBar({ criteria, showSetSort: true, onChange: (c) => { criteria = c; remembered = c; renderGrid(); } }), gridHost);
+  const bar = filterBar({
+    criteria, showSetSort: true, sets: repo.visibleSets(),
+    onChange: (c) => { criteria = c; remembered = c; renderGrid(); },
+  });
+  container.append(info, bar.el, gridHost);
 
   function renderInfo() {
     const visible = repo.visibleSets();
     const loaded = visible.filter((s) => repo.isSetLoaded(s.code)).length;
-    fill(info, 
-      h('p', { text: `${groups.length} verschiedene Karten aus ${loaded} von ${visible.length} Sets · ${repo.collection.uniqueIdentities()} davon gesammelt.` }),
+    fill(info,
+      h('p', { text: `${groups.length} verschiedene Karten aus ${loaded} von ${visible.length} Sets · ${repo.collection.uniqueIdentities()} gesammelt` }),
       loaded < visible.length
-        ? h('p', { class: 'muted' }, 'Für die vollständige Liste über alle Sets: ', h('a', { href: '#/sets', text: 'unter „Sets“ alle herunterladen' }), '.')
+        ? h('p', { class: 'muted small' }, 'Es fehlen noch Sets. Für alle Karten: ', h('a', { href: '#/sets', text: 'unter „Sets“ alle herunterladen' }), '.')
         : null);
   }
 
   function renderGrid() {
     if (grid) grid.destroy();
-    const list = applyCriteria(groups, criteria, repo.collection);
+    const list = applyCriteria(groups, { ...criteria, lang: repo.settings.cardLanguage }, repo.collection);
     grid = cardGrid({
       groups: list,
       stateOf: (g) => tileState(g, repo.collection, repo.settings, null),
       onOpen: (g) => ctx.openCard(g, null),
     });
-    fill(gridHost, h('p', { class: 'muted count-line', text: `${list.length} Karten angezeigt` }), grid.el);
+    fill(gridHost, h('p', { class: 'muted count-line', text: `${list.length} Karten` }), grid.el);
   }
 
   async function load() {
@@ -45,6 +50,7 @@ export function mount(container, ctx) {
     groups = (await repo.getAllSummaries())
       .map((s) => ({ ...s, sets: s.sets.filter((c) => visibleCodes.size === 0 || visibleCodes.has(c)) }))
       .filter((s) => s.sets.length > 0);
+    bar.setGroups(groups);
     renderInfo();
     renderGrid();
   }

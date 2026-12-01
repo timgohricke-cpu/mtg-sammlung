@@ -2,22 +2,25 @@
 import { h, clear, fill } from '../dom.js';
 import { sanitizeSearch } from '../../core/security.js';
 import { compareCollectorNumbers, FINISH_LABEL } from '../../core/variants.js';
+import { displayName, smallImage } from '../../core/i18n.js';
 
 const PACK_SET_TYPES = new Set(['expansion', 'core', 'masters', 'draft_innovation', 'funny']);
 let lastSet = null;
 
-/** Sucht passende Drucke: exakte Sammlernummer zuerst, dann Namensanfang, dann Namensteil. */
+/** Sucht passende Drucke: exakte Sammlernummer zuerst, dann Namensanfang, dann Namensteil (deutsch und englisch). */
 export function findPrints(prints, input, limit = 8) {
   const q = sanitizeSearch(input).toLowerCase();
   if (!q) return [];
+  const names = (p) => [p.name, p.de && p.de.name].filter(Boolean).map((n) => n.toLowerCase());
   const exact = prints.filter((p) => p.cn.toLowerCase() === q);
-  const starts = prints.filter((p) => !exact.includes(p) && p.name.toLowerCase().startsWith(q));
-  const contains = prints.filter((p) => !exact.includes(p) && !starts.includes(p) && p.name.toLowerCase().includes(q));
+  const starts = prints.filter((p) => !exact.includes(p) && names(p).some((n) => n.startsWith(q)));
+  const contains = prints.filter((p) => !exact.includes(p) && !starts.includes(p) && names(p).some((n) => n.includes(q)));
   return [...exact, ...starts, ...contains].slice(0, limit);
 }
 
 export function mount(container, ctx) {
   const { repo, toast } = ctx;
+  const lang = () => repo.settings.cardLanguage;
   ctx.setTitle('Booster öffnen');
   const sets = repo.visibleSets().filter((s) => PACK_SET_TYPES.has(s.type));
   let code = lastSet && sets.some((s) => s.code === lastSet) ? lastSet : (sets[0] && sets[0].code);
@@ -71,8 +74,8 @@ export function mount(container, ctx) {
     for (const p of findPrints(prints, input.value)) {
       const f = p.finishes.includes(finish) ? finish : p.finishes[0];
       results.append(h('button', { class: 'result', type: 'button', on: { click: () => addCard(p, f) } },
-        p.img ? h('img', { src: p.img.s, alt: '', width: '48', height: '67', loading: 'lazy', referrerpolicy: 'no-referrer' }) : null,
-        h('span', { text: `#${p.cn} ${p.name}` }),
+        smallImage(p, lang()) ? h('img', { src: smallImage(p, lang()), alt: '', width: '48', height: '67', loading: 'lazy', referrerpolicy: 'no-referrer' }) : null,
+        h('span', { text: `#${p.cn} ${displayName(p, lang())}` }),
         h('span', { class: 'muted', text: FINISH_LABEL[f] })));
     }
   }
@@ -92,7 +95,7 @@ export function mount(container, ctx) {
     clear(packList);
     current.forEach((item, i) => {
       packList.append(h('li', {},
-        h('span', { text: `#${item.print.cn} ${item.print.name}${item.finish !== 'nonfoil' ? ' (' + FINISH_LABEL[item.finish] + ')' : ''}` }),
+        h('span', { text: `#${item.print.cn} ${displayName(item.print, lang())}${item.finish !== 'nonfoil' ? ' (' + FINISH_LABEL[item.finish] + ')' : ''}` }),
         h('button', { class: 'btn btn-small', type: 'button', text: 'Rückgängig', on: { click: async () => {
           await repo.addCopy(item.print, item.finish, -1);
           current.splice(i, 1);

@@ -2,7 +2,7 @@
 // Größenlimit und sichere JSON-Verarbeitung. Alle Abfragen werden aus validierten Bausteinen zusammengesetzt.
 import { API_BASE, NETWORK } from '../config.js';
 import { isAllowedApiUrl, safeJsonParse, isSetCode, isUuid, createRateLimiter } from '../core/security.js';
-import { slimCard, slimSet } from '../core/model.js';
+import { slimCard, slimSet, slimLocalized, attachLocalized } from '../core/model.js';
 import { annotateStandard } from '../core/variants.js';
 
 export class ApiError extends Error {
@@ -89,6 +89,20 @@ export function createScryfallClient({
     return `${API_BASE}/cards/search?${params}`;
   }
 
+  /** Lädt deutsche Drucke zu einer Abfrage. Fehler (außer Abbruch) führen nur zu "keine deutschen Daten". */
+  async function fetchGerman(query, signal) {
+    const out = [];
+    try {
+      await paginate(searchUrl(`${query} lang:de`), (body) => {
+        for (const raw of body.data) { const l = slimLocalized(raw); if (l) out.push(l); }
+      }, signal);
+    } catch (err) {
+      if (signal && signal.aborted) throw err;
+      return [];
+    }
+    return out;
+  }
+
   return {
     getJson,
 
@@ -108,8 +122,12 @@ export function createScryfallClient({
           const c = slimCard(raw);
           if (c && c.set === code) prints.push(c);
         }
-        if (onProgress) onProgress({ loaded: prints.length, total: Number(body.total_cards) || prints.length });
+        if (onProgress) onProgress({ loaded: prints.length, total: Number(body.total_cards) || prints.length, phase: 'en' });
       }, signal);
+      if (prints.length) {
+        if (onProgress) onProgress({ loaded: prints.length, total: prints.length, phase: 'de' });
+        attachLocalized(prints, await fetchGerman(`e:${code} game:paper`, signal));
+      }
       return annotateStandard(prints);
     },
 
@@ -120,6 +138,7 @@ export function createScryfallClient({
       await paginate(searchUrl(`oracleid:${oracleId} game:paper`), (body) => {
         for (const raw of body.data) { const c = slimCard(raw); if (c) prints.push(c); }
       }, signal);
+      if (prints.length) attachLocalized(prints, await fetchGerman(`oracleid:${oracleId} game:paper`, signal));
       // Standard je Set bestimmen (innerhalb eines Sets bilden diese Drucke die komplette Gruppe).
       const bySet = new Map();
       for (const p of prints) { if (!bySet.has(p.set)) bySet.set(p.set, []); bySet.get(p.set).push(p); }

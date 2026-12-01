@@ -125,7 +125,32 @@ main { padding: 1rem 1rem calc(var(--nav-h) + var(--safe-b) + 1.5rem); max-width
 .set-head { margin-bottom: .5rem; }
 
 /* ---------- Filterleiste ---------- */
-.filter-bar { position: sticky; top: calc(56px + var(--safe-t)); z-index: 10; background: var(--bg); padding: .3rem 0 .4rem; }
+.filter-bar { padding: .2rem 0 .4rem; display: flex; flex-direction: column; gap: .35rem; }
+.search-row { margin: 0; }
+.filter-btn { flex: none; gap: .4rem; }
+.filter-count { background: var(--accent-2); color: #fff; border-radius: 999px; min-width: 1.3rem; height: 1.3rem; font-size: .75rem; display: inline-grid; place-items: center; padding: 0 .3rem; }
+.filter-count[hidden] { display: none; }
+.quick-row { display: flex; gap: .35rem; overflow-x: auto; scrollbar-width: none; padding: .1rem 0; }
+.quick-row::-webkit-scrollbar { display: none; }
+.sym-btn, .cmc-btn {
+  flex: none; width: 40px; height: 40px; border-radius: 50%; border: 2px solid transparent; background: var(--surface);
+  display: grid; place-items: center; padding: 0; cursor: pointer; opacity: .55; transition: opacity .15s, border-color .15s, transform .1s;
+}
+.sym-btn.active, .cmc-btn.active { opacity: 1; border-color: var(--accent); transform: scale(1.06); }
+.sym-btn img { display: block; }
+.sym-multi { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; font-size: .8rem; color: #3a2a00; background: linear-gradient(135deg, #f3e3a1, #d7a93a); }
+.cmc-btn { color: var(--text); font: inherit; font-weight: 700; font-size: .95rem; background: var(--surface-2); }
+.chips.wrap { flex-wrap: wrap; overflow: visible; }
+.chip.static { cursor: default; }
+.filter-sheet { display: flex; flex-direction: column; gap: .4rem; }
+.fs-group h3 { margin: .8rem 0 .3rem; font-size: .95rem; }
+.fs-group .input { margin-bottom: .3rem; }
+.set-checks { max-height: 40dvh; overflow-y: auto; display: flex; flex-direction: column; }
+.mana { vertical-align: -3px; margin-right: 1px; }
+.mana-cost { display: inline-flex; align-items: center; gap: 1px; margin-right: .5rem; }
+.type-line { display: flex; flex-wrap: wrap; align-items: center; }
+.keywords { display: flex; flex-wrap: wrap; gap: .3rem; }
+details.english summary { cursor: pointer; color: var(--muted); font-size: .85rem; }
 .sort-row { display: flex; align-items: center; gap: .5rem; }
 .more-filters summary { cursor: pointer; color: var(--muted); font-size: .85rem; padding: .3rem 0; }
 .count-line { font-size: .8rem; }

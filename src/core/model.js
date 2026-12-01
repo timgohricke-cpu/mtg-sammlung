@@ -67,6 +67,7 @@ export function slimCard(raw) {
     variation: raw.variation === true,
     booster: raw.booster === true,
     layout: str(raw.layout, 30),
+    keywords: strArr(raw.keywords, 20),
     artist: str(raw.artist, 120),
     img: front,
     imgBack: back,
@@ -76,6 +77,50 @@ export function slimCard(raw) {
       usd: num(p.usd), usdFoil: num(p.usd_foil), usdEtched: num(p.usd_etched),
     },
   };
+}
+
+const UNUSABLE_IMAGE = new Set(['missing', 'placeholder']);
+
+/**
+ * Sprachdaten eines nicht-englischen Drucks (z. B. Deutsch). Wird später an den englischen Druck
+ * mit gleicher Set- und Sammlernummer gehängt. Gibt null zurück, wenn unbrauchbar.
+ */
+export function slimLocalized(raw) {
+  if (!raw || typeof raw !== 'object' || raw.object !== 'card' || !isUuid(raw.id)) return null;
+  const set = typeof raw.set === 'string' ? raw.set.toLowerCase() : '';
+  if (!isSetCode(set)) return null;
+  const faces = Array.isArray(raw.card_faces) ? raw.card_faces.slice(0, 4) : [];
+  const pick = (key) => raw[key] ?? (faces.length ? faces.map((f) => f[key] || '').filter(Boolean).join(key === 'printed_text' ? '\n//\n' : ' // ') : '');
+  const imageOk = !UNUSABLE_IMAGE.has(raw.image_status);
+  const front = imageOk ? (images(raw) || (faces[0] ? images(faces[0]) : null)) : null;
+  const back = imageOk && !images(raw) && faces[1] ? images(faces[1]) : null;
+  const out = {
+    id: raw.id,
+    set,
+    cn: str(raw.collector_number, 12),
+    lang: str(raw.lang, 5),
+    name: str(pick('printed_name'), 200),
+    typeLine: str(pick('printed_type_line'), 200),
+    text: str(pick('printed_text'), 2000),
+    img: front,
+    imgBack: back,
+  };
+  if (!out.name && !out.text && !out.img) return null;
+  return out;
+}
+
+/** Hängt Sprachdaten (gleiches Set + Sammlernummer) an die englischen Drucke. Gibt Anzahl der Treffer zurück. */
+export function attachLocalized(prints, localizedList, key = 'de') {
+  const byCn = new Map();
+  for (const l of localizedList) if (l) byCn.set(`${l.set}#${l.cn}`, l);
+  let hits = 0;
+  for (const p of prints) {
+    const l = byCn.get(`${p.set}#${p.cn}`);
+    if (!l) continue;
+    p[key] = { name: l.name, typeLine: l.typeLine, text: l.text, img: l.img, imgBack: l.imgBack };
+    hits++;
+  }
+  return hits;
 }
 
 /** Schlankes Set. Nur Papier-Sets (digital === false) werden übernommen. */

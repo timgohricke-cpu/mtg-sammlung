@@ -21,6 +21,7 @@ export function entryFromPrint(print) {
     stdFinish: standardFinish(print),
     score: printScore(print),
     img: print.img ? safeImageUrl(print.img.s) : null,
+    imgDe: print.de && print.de.img ? safeImageUrl(print.de.img.s) : null,
     counts: emptyCounts(),
     updatedAt: 0,
   };

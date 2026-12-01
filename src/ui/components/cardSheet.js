@@ -2,6 +2,8 @@
 import { h, clear, formatPrice } from '../dom.js';
 import { openOverlay, toast } from './overlay.js';
 import { listVariants } from '../../core/variants.js';
+import { localized, keywordLabel } from '../../core/i18n.js';
+import { manaCost } from './symbols.js';
 
 function mergePrints(...lists) {
   const map = new Map();
@@ -11,14 +13,16 @@ function mergePrints(...lists) {
 
 export function openCardSheet(ctx, { group, contextSet = null }) {
   const { repo } = ctx;
+  const lang = repo.settings.cardLanguage || 'de';
+  const L = localized(group.standard, lang);
   let prints = mergePrints(group.prints);
   let selected = null; // { print, finish }
 
   return openOverlay({
     kind: 'sheet',
-    label: group.name,
+    label: L.name,
     async build(panel, api) {
-      const bigImg = h('img', { class: 'sheet-img', alt: group.name, referrerpolicy: 'no-referrer' });
+      const bigImg = h('img', { class: 'sheet-img', alt: L.name, referrerpolicy: 'no-referrer' });
       const imgWrap = h('div', { class: 'sheet-img-wrap' }, bigImg);
       const sections = h('div', { class: 'sheet-sections' });
       const credit = h('p', { class: 'credit' });
@@ -40,13 +44,21 @@ export function openCardSheet(ctx, { group, contextSet = null }) {
 
       panel.append(
         h('div', { class: 'sheet-head' },
-          h('h2', { class: 'sheet-title', text: group.name }),
+          h('h2', { class: 'sheet-title', text: L.name }),
           h('button', { class: 'btn btn-icon', type: 'button', 'aria-label': 'Schließen', text: '✕', on: { click: () => api.close() } })),
         h('div', { class: 'sheet-body' },
           imgWrap,
           h('div', { class: 'sheet-info' },
-            h('p', { class: 'type-line', text: [std.manaCost, std.typeLine].filter(Boolean).join('  ·  ') }),
-            h('p', { class: 'oracle', text: std.oracleText || '' }),
+            h('p', { class: 'type-line' }, manaCost(std.manaCost), h('span', { text: L.typeLine })),
+            h('p', { class: 'oracle', text: L.text }),
+            (std.keywords && std.keywords.length)
+              ? h('p', { class: 'keywords' }, std.keywords.map((k) => h('span', { class: 'chip chip-small static', text: keywordLabel(k, lang) })))
+              : null,
+            L.isGerman && (std.oracleText || std.name !== L.name)
+              ? h('details', { class: 'english' }, h('summary', { text: 'Englischer Originaltext' }),
+                h('p', { class: 'small', text: `${std.name} — ${std.typeLine || ''}` }),
+                h('p', { class: 'oracle small', text: std.oracleText || '' }))
+              : (lang === 'de' ? h('p', { class: 'muted small', text: 'Keine deutsche Version vorhanden – englischer Text.' }) : null),
             h('p', { class: 'hint', text: 'Varianten (Foil, Showcase, Full Art …) zählen nicht extra zur Vervollständigung. Hast du die Karte in einem Set, ist sie in allen Sets mit identischem Regeltext abgehakt.' }),
             credit)),
         sections,
@@ -56,9 +68,10 @@ export function openCardSheet(ctx, { group, contextSet = null }) {
 
       function showVariant(print, finish) {
         selected = { print, finish };
-        const src = print.img ? print.img.n : null;
+        const img = localized(print, lang).img;
+        const src = img ? img.n : null;
         if (src) bigImg.setAttribute('src', src); else bigImg.removeAttribute('src');
-        bigImg.alt = `${print.name} (${print.set.toUpperCase()} #${print.cn})`;
+        bigImg.alt = `${localized(print, lang).name} (${print.set.toUpperCase()} #${print.cn})`;
         const owned = repo.collection.count(print.id, finish) > 0;
         imgWrap.classList.toggle('missing', !owned);
         imgWrap.classList.toggle('foil', owned && finish !== 'nonfoil');
@@ -95,14 +108,14 @@ export function openCardSheet(ctx, { group, contextSet = null }) {
           const rows = variants.map((v) => {
             const owned = repo.collection.count(v.print.id, v.finish) > 0;
             const thumb = h('button', { class: ['thumb', owned ? 'owned' : 'missing', v.finish !== 'nonfoil' && 'foil'], type: 'button', 'aria-label': `${v.label} ansehen` },
-              v.print.img ? h('img', { src: v.print.img.s, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' }) : h('span', { text: '?' }),
+              localized(v.print, lang).img ? h('img', { src: localized(v.print, lang).img.s, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' }) : h('span', { text: '?' }),
               owned ? null : h('div', { class: 'veil', 'aria-hidden': 'true' }));
             thumb.addEventListener('click', () => showVariant(v.print, v.finish));
             return h('div', { class: ['variant', owned && 'owned', v.isStandardVariant && 'standard'] },
               thumb,
               h('div', { class: 'variant-info' },
                 h('strong', { text: v.isStandardVariant ? `${v.label} (Standard)` : v.label }),
-                h('span', { class: 'tags', text: [...v.tags, `#${v.print.cn}`, v.print.rarity].filter(Boolean).join(' · ') }),
+                h('span', { class: 'tags', text: [...v.tags, `#${v.print.cn}`, v.print.rarity, lang === 'de' && !v.print.de ? 'nur Englisch' : null].filter(Boolean).join(' · ') }),
                 h('span', { class: 'price', text: formatPrice(v.price) })),
               stepper(v, () => { renderSections(); if (selected) showVariant(selected.print, selected.finish); }));
           });

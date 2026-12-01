@@ -30,6 +30,7 @@ export function buildGroups(prints, mode = 'set') {
       colors: standard.colors,
       typeLine: standard.typeLine,
       cmc: standard.cmc,
+      keywords: standard.keywords || [],
       cn: standard.cn,
       set: standard.set,
       released,
@@ -45,7 +46,7 @@ function miniPrint(p) {
     id: p.id, oracleId: p.oracleId, identity: p.identity, name: p.name, set: p.set, setName: p.setName, cn: p.cn,
     rarity: p.rarity, released: p.released, colors: p.colors, typeLine: p.typeLine, cmc: p.cmc,
     oracleText: p.oracleText, manaCost: p.manaCost, finishes: p.finishes, img: p.img, prices: p.prices, isStandard: !!p.isStandard,
-    artist: p.artist, scryfallUri: p.scryfallUri,
+    artist: p.artist, scryfallUri: p.scryfallUri, keywords: p.keywords || [], de: p.de || null,
   };
 }
 
@@ -53,7 +54,7 @@ function miniPrint(p) {
 export function summarize(group) {
   return {
     identity: group.identity, name: group.name, standard: miniPrint(group.standard), sets: [...group.sets],
-    rarity: group.rarity, colors: group.colors, typeLine: group.typeLine, cmc: group.cmc, cn: group.cn,
+    rarity: group.rarity, colors: group.colors, typeLine: group.typeLine, cmc: group.cmc, keywords: group.keywords, cn: group.cn,
     set: group.set, released: group.released, price: group.price, prints: [],
   };
 }
@@ -63,8 +64,12 @@ export function mergeSummary(existing, incoming) {
   if (!existing) return incoming;
   const sets = [...new Set([...existing.sets, ...incoming.sets])];
   const released = [existing.released, incoming.released].filter(Boolean).sort()[0] || '';
-  const newer = (incoming.standard.released || '') > (existing.standard.released || '');
-  const base = newer ? incoming : existing;
+  // Bevorzugt einen Standarddruck mit deutscher Version; sonst ersetzt das gleiche oder neuere Set die Basis
+  // (so kommen nach einem Neuladen auch neue Felder an).
+  const deIn = !!incoming.standard.de;
+  const deEx = !!existing.standard.de;
+  const newer = (incoming.standard.released || '') >= (existing.standard.released || '');
+  const base = deIn !== deEx ? (deIn ? incoming : existing) : (newer ? incoming : existing);
   return { ...base, sets, released };
 }
 
@@ -72,5 +77,5 @@ export function mergeSummary(existing, incoming) {
 function globalStandard(prints) {
   const standards = prints.filter((p) => p.isStandard);
   const pool = standards.length ? standards : prints;
-  return [...pool].sort((a, b) => (b.released || '').localeCompare(a.released || '') || compareCollectorNumbers(a.cn, b.cn))[0] || pickStandard(prints);
+  return [...pool].sort((a, b) => Number(!!b.de) - Number(!!a.de) || (b.released || '').localeCompare(a.released || '') || compareCollectorNumbers(a.cn, b.cn))[0] || pickStandard(prints);
 }

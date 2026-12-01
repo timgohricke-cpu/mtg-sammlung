@@ -3,7 +3,7 @@
   "short_name": "MTG Sammlung",
   "description": "Magic: The Gathering Sammlung – Sets, Varianten und Fortschritt.",
   "lang": "de",
-  "start_url": "./#/sets",
+  "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",

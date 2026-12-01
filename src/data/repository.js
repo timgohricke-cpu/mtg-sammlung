@@ -1,6 +1,6 @@
 // Repository = Dienstschicht der App. Verbindet Speicher, Scryfall-Client und Sammlung.
 // Die Oberfläche spricht ausschließlich mit dieser Klasse.
-import { DEFAULT_SETTINGS } from '../config.js';
+import { DEFAULT_SETTINGS, CARD_DATA_VERSION } from '../config.js';
 import { Collection } from '../core/collection.js';
 import { buildGroups, summarize, mergeSummary } from '../core/groups.js';
 import { buildExport, parseImport } from '../core/schema.js';
@@ -70,7 +70,8 @@ export class Repository {
   }
 
   getSet(code) { return this.sets.find((s) => s.code === code) || null; }
-  isSetLoaded(code) { return this.setStatus.has(code); }
+  /** Geladen und auf aktuellem Datenstand (ältere Caches werden beim Öffnen automatisch neu geladen). */
+  isSetLoaded(code) { const st = this.setStatus.get(code); return !!st && st.v === CARD_DATA_VERSION; }
 
   completionOf(code) {
     const st = this.setStatus.get(code);
@@ -90,7 +91,7 @@ export class Repository {
       return v;
     }
     let prints;
-    if (!force && this.setStatus.has(code)) {
+    if (!force && this.isSetLoaded(code)) {
       prints = await this.storage.getAllByIndex('cards', 'set', code);
     } else {
       prints = await this.api.fetchSetCards(code, { signal, onProgress });
@@ -115,7 +116,7 @@ export class Repository {
       updates.push(mergeSummary(existing, summarize(g)));
     }
     await this.storage.putMany('identities', updates);
-    const status = { code, loadedAt: this.now(), identities: groups.map((g) => g.identity), prints: prints.length };
+    const status = { code, v: CARD_DATA_VERSION, loadedAt: this.now(), identities: groups.map((g) => g.identity), prints: prints.length };
     await this.storage.put('setStatus', status);
     this.setStatus.set(code, status);
     this.summaries = null;
@@ -132,6 +133,7 @@ export class Repository {
       const next = {
         ...e, identity: p.identity, name: p.name, set: p.set, cn: p.cn,
         standard: !!p.isStandard, stdFinish: standardFinish(p), score: printScore(p), img: p.img ? p.img.s : e.img,
+        imgDe: p.de && p.de.img ? p.de.img.s : (e.imgDe || null),
       };
       if (JSON.stringify(next) !== JSON.stringify(e)) { this.collection.entries.set(p.id, next); changed.push(next); }
     }

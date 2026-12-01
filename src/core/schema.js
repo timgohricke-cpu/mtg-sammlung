@@ -60,6 +60,7 @@ function validEntry(e) {
     stdFinish: FINISHES.includes(e.stdFinish) ? e.stdFinish : 'nonfoil',
     score: clampInt(e.score, 0, 1000),
     img: safeImageUrl(e.img),
+    imgDe: safeImageUrl(e.imgDe),
     counts,
     updatedAt: clampInt(e.updatedAt, 0, 8.64e15),
   };
@@ -80,6 +81,8 @@ function validSettings(s) {
   if (['grey', 'placeholder'].includes(s.missingStyle)) out.missingStyle = s.missingStyle;
   if (Array.isArray(s.hiddenSetTypes)) out.hiddenSetTypes = s.hiddenSetTypes.filter((t) => typeof t === 'string' && /^[a-z_]{2,30}$/.test(t)).slice(0, 40);
   if (s.dailyPackGoal !== undefined) out.dailyPackGoal = clampInt(s.dailyPackGoal, 1, 36);
+  if (['de', 'en'].includes(s.cardLanguage)) out.cardLanguage = s.cardLanguage;
+  if (['sets', 'cards'].includes(s.startMode)) out.startMode = s.startMode;
   return out;
 }
 

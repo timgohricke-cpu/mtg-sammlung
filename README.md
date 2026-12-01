@@ -14,8 +14,11 @@ fehlende Karten ausgegraut, Varianten per Antippen, Fortschritt je Set und über
 | Varianten zählen nicht zur Vervollständigung | Jede Karte zählt pro Set genau einmal, egal wie viele Varianten man hat. |
 | Gleiche Karten in allen Sets abhaken, wenn der Text identisch ist | Die Karten-Identität wird aus dem kompletten Regeltext berechnet (Name, Kosten, Typ, Text, Stärke/Widerstand, alle Seiten). Gleicher Text bedeutet: in jedem Set abgehakt. Weicht der Text ab, bleibt die Karte getrennt. |
 | Seltenste Variante oder Standard als Bild | Einstellung „Bild bei gesammelten Karten“. Foil-Karten bekommen zusätzlich einen Schimmer. |
-| Fehlende Karten und Karten, die man nur in Standard hat | Statusfilter: „Fehlen noch“, „Nur Standard“, „Fehlen oder nur Standard“ (Standard in „Alle Karten“), „Gesammelt“, „Mit Variante“ |
-| Nach Kategorien sortierbar, über alle Sets | Sortierung nach Nummer, Name, Seltenheit, Farbe, Typ, Manawert, Preis, Datum oder Anzahl Sets. Filter nach Farbe, Seltenheit, Typ und per Textsuche, im Set oder in „Alle Karten“. |
+| Fehlende Karten und Karten, die man nur in Standard hat | Statusfilter: „Fehlen noch“, „Nur Standard“, „Fehlen oder nur Standard“, „Gesammelt“, „Mit Variante“ |
+| Nach Kategorien sortierbar, über alle Sets | Sortierung nach Nummer, Name, Manawert, Farbe, Typ, Seltenheit, Preis, Datum oder Anzahl Sets, im Set und im Karten-Modus |
+| Zwei Modi | **Sets-Modus** (Set-Liste mit Fortschritt) und **Karten-Modus** (alle Karten wie die Sammlung in MTG Arena). Unten in der Navigation umschaltbar, der Startmodus ist einstellbar. |
+| Filter wie in MTG Arena | Farben als Mana-Symbole (enthält / genau / höchstens), Manawert 0–7+, Kartentyp (inkl. Legendär und Standardland), Seltenheit, Schlüsselwörter, Sets und Sammlungsstatus, dazu Textsuche und Sortierung |
+| Alles auf Deutsch | Kartenname, Typzeile, Regeltext und Bild auf Deutsch. Gibt es keine deutsche Version, wird automatisch Englisch gezeigt. Auf Wunsch zeigt die Karte zusätzlich den englischen Originaltext, die Sprache ist in den Einstellungen umschaltbar. |
 | 2–4 Booster am Tag, langsam aufbauen | „Booster öffnen“: Karten per Sammlernummer oder Name schnell erfassen, Tagesziel und Hinweis bei Erreichen |
 
 Außerdem kann man die Sammlung als JSON exportieren und importieren (mit Prüfsumme), sie funktioniert offline,
@@ -36,7 +39,7 @@ die Adresse am Handy öffnen und „Zum Home-Bildschirm“ (iOS) bzw. „App ins
 Netlify und Cloudflare lesen die Datei `_headers` automatisch und setzen damit die Sicherheits-Header.
 
 **Erster Start:** Unter „Sets“ ein Set antippen (es wird geladen) oder „Alle Sets herunterladen“ (einige Minuten,
-50–150 MB, besser im WLAN). „Alle Karten“ zeigt alles aus den geladenen Sets.
+100–250 MB, besser im WLAN; pro Set werden die englischen und die deutschen Drucke geladen). Der Karten-Modus zeigt alles aus den geladenen Sets.
 
 ## Aufbau
 
@@ -58,6 +61,7 @@ src/
     filters.js        Register für Status-Filter, Kategorien und Sortierungen
     schema.js         Export/Import mit Prüfsumme, Validierung und Migrationen
     events.js         Event-Bus
+    i18n.js           Deutsch/Englisch-Auswahl je Druck, deutsche Schlüsselwörter
   data/
     scryfall.js       API-Client (Rate-Limit, Timeout, Retries, Größenlimit)
     storage.js        Speicher-Adapter (IndexedDB oder Arbeitsspeicher) + DB-Migrationen
@@ -65,8 +69,8 @@ src/
   ui/
     dom.js            sicherer Element-Baukasten (kein innerHTML)
     app.js            Router + Navigation (registerRoute)
-    components/       overlay (Sheet/Dialog/Toast), filterBar, cardGrid, cardSheet
-    views/            setsView, setView, allView, packView, settingsView
+    components/       overlay (Sheet/Dialog/Toast), filterBar (Arena-Filter + Filterblatt), symbols (Mana-Symbole), cardGrid, cardSheet
+    views/            setsView + setView (Sets-Modus), cardsView (Karten-Modus), packView, settingsView
 tests/app.test.mjs    alle Tests
 tools/serve.mjs       lokaler Server mit Sicherheits-Headern
 _headers              Sicherheits-Header für Netlify/Cloudflare Pages
@@ -76,7 +80,9 @@ _headers              Sicherheits-Header für Netlify/Cloudflare Pages
 
 - **Neuer Filter / neue Sortierung:** In `core/filters.js` einen Eintrag in `STATUS_FILTERS` oder `SORTS` ergänzen. Die Filterleiste übernimmt ihn automatisch.
 - **Neue Ansicht:** Ein Modul in `ui/views/` mit `mount(container, ctx, params)` anlegen, das eine Aufräumfunktion zurückgibt. Dann in `ui/app.js` per `registerRoute` eintragen (optional auch in `NAV_ITEMS`).
-- **Neues Feld aus Scryfall:** In `core/model.js` → `slimCard` aufnehmen (Typ prüfen, Länge begrenzen).
+- **Neues Feld aus Scryfall:** In `core/model.js` → `slimCard` aufnehmen (Typ prüfen, Länge begrenzen) und `CARD_DATA_VERSION` in `config.js` erhöhen. Bereits geladene Sets werden dann beim Öffnen automatisch neu geladen, die Sammlung bleibt erhalten.
+- **Weitere Sprache:** In `data/scryfall.js` → `fetchGerman` als Vorlage nehmen (`lang:xx`), per `attachLocalized(prints, list, 'xx')` anhängen und `core/i18n.js` erweitern.
+- **Deutsche Schlüsselwörter ergänzen:** `KEYWORD_DE` in `core/i18n.js`.
 - **Datenbank ändern:** `DB_VERSION` in `config.js` erhöhen und einen Schritt an `DB_MIGRATIONS` in `data/storage.js` anhängen.
 - **Backup-Format ändern:** `EXPORT_SCHEMA_VERSION` erhöhen und in `core/schema.js` eine Migration von der Vorversion ergänzen.
 - **Jede Auslieferung:** `APP_VERSION` (config.js) und `VERSION` (sw.js) gemeinsam erhöhen. Neue Dateien in die `SHELL`-Liste von `sw.js` eintragen; ein Test prüft beides. Danach `CHANGELOG.md` ergänzen.
@@ -101,5 +107,5 @@ _headers              Sicherheits-Header für Netlify/Cloudflare Pages
 - Scryfalls Richtlinien bitten darum, Kartenbilder nicht zu entsättigen oder umzufärben. Die App verändert die Bilddatei
   nicht, sondern legt beim Ausgrauen eine graue Ebene darüber. Wer auf Nummer sicher gehen will, stellt in den Einstellungen
   „Nur Platzhalter mit Name“ ein.
-- Gezeigt werden die englischen Drucke (Scryfall-Standard). Die Preise sind Scryfall-Tageswerte, in EUR, ersatzweise in USD.
+- Deutsche Texte und Bilder kommen von den deutschen Drucken bei Scryfall. Die Sammlung zählt weiterhin über die englischen Drucke (gleiche Set- und Sammlernummer), daher sind deutsche und englische Karte dieselbe Variante. Set-Namen und unbekannte Schlüsselwörter bleiben englisch. Die Preise sind Scryfall-Tageswerte, in EUR, ersatzweise in USD.
 - Inoffizielle Fan-App, nicht von Wizards of the Coast unterstützt. Magic: The Gathering ™ & © Wizards of the Coast.

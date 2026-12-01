@@ -1,21 +1,25 @@
 // Kartenraster mit stückweisem Nachladen (für Listen mit tausenden Karten) und gezielter Aktualisierung einzelner Kacheln.
 import { h, clear } from '../dom.js';
 import { LIMITS } from '../../config.js';
+import { localized, smallImage } from '../../core/i18n.js';
 
 /** Berechnet, wie eine Kachel aussehen soll. Reine Funktion – wird auch in den Tests geprüft. */
 export function tileState(group, collection, settings, contextSet = null) {
+  const lang = settings.cardLanguage || 'de';
   const owned = collection.ownsIdentity(group.identity);
   const best = owned ? collection.bestOwned(group.identity, contextSet) : null;
   const anyBest = owned && !best ? collection.bestOwned(group.identity) : best;
-  let img = group.standard.img ? group.standard.img.s : null;
+  let img = smallImage(group.standard, lang);
   let finish = null;
   if (owned && settings.imageMode === 'best' && best) {
     const p = group.prints.find((x) => x.id === best.entry.id);
-    img = (p && p.img ? p.img.s : best.entry.img) || img;
+    const entryImg = lang === 'de' ? (best.entry.imgDe || best.entry.img) : best.entry.img;
+    img = (p ? smallImage(p, lang) : entryImg) || img;
     finish = best.finish;
   }
   const slot = collection.identityIndex().get(group.identity);
   return {
+    name: localized(group.standard, lang).name,
     owned,
     ownedElsewhere: owned && contextSet !== null && !best,
     elsewhereSet: owned && contextSet !== null && !best && anyBest ? anyBest.entry.set : null,
@@ -28,17 +32,18 @@ export function tileState(group, collection, settings, contextSet = null) {
 }
 
 export function renderTile(group, state, onOpen) {
-  const label = `${group.name}${state.owned ? ', gesammelt' : ', fehlt'}`;
+  const name = state.name || group.name;
+  const label = `${name}${state.owned ? ', gesammelt' : ', fehlt'}`;
   const tile = h('button', {
     class: ['tile', state.owned ? 'owned' : 'missing', state.foil && 'foil', state.placeholder && 'placeholder'],
     type: 'button', 'aria-label': label, dataset: { identity: group.identity },
   });
   if (state.placeholder || !state.img) {
     tile.append(h('div', { class: 'tile-placeholder' },
-      h('span', { class: 'ph-name', text: group.name }),
+      h('span', { class: 'ph-name', text: name }),
       h('span', { class: 'ph-meta', text: `${group.set.toUpperCase()} #${group.cn}` })));
   } else {
-    tile.append(h('img', { src: state.img, alt: group.name, loading: 'lazy', decoding: 'async', width: '146', height: '204', referrerpolicy: 'no-referrer' }));
+    tile.append(h('img', { src: state.img, alt: name, loading: 'lazy', decoding: 'async', width: '146', height: '204', referrerpolicy: 'no-referrer' }));
     if (!state.owned) tile.append(h('div', { class: 'veil', 'aria-hidden': 'true' }));
   }
   const badges = h('div', { class: 'badges' });

@@ -11,10 +11,11 @@ import * as config from '../src/config.js';
 import * as sec from '../src/core/security.js';
 import { identityKey, canonicalRulesText, cyrb53 } from '../src/core/identity.js';
 import * as variants from '../src/core/variants.js';
-import { slimCard, slimSet } from '../src/core/model.js';
+import { slimCard, slimSet, slimLocalized, attachLocalized } from '../src/core/model.js';
+import { localized, displayName, smallImage, keywordLabel } from '../src/core/i18n.js';
 import { Collection, completion, totalOf, entryFromPrint } from '../src/core/collection.js';
 import { buildGroups, summarize, mergeSummary } from '../src/core/groups.js';
-import { applyCriteria, defaultCriteria, colorCategory, typeCategory, STATUS_FILTERS, SORTS } from '../src/core/filters.js';
+import { applyCriteria, defaultCriteria, colorCategory, typeCategory, typeCategories, matchesColors, cmcBucket, activeFilterCount, keywordStats, STATUS_FILTERS, SORTS } from '../src/core/filters.js';
 import { buildExport, parseImport, migrate } from '../src/core/schema.js';
 import { createBus } from '../src/core/events.js';
 import { createScryfallClient, ApiError } from '../src/data/scryfall.js';
@@ -37,7 +38,7 @@ function raw(o) {
     textless: false, variation: false, booster: true, layout: o.layout || 'normal', artist: 'Test Artist',
     mana_cost: 'mana' in o ? o.mana : '{R}', cmc: o.cmc ?? 1, type_line: 'type' in o ? o.type : 'Instant', oracle_text: 'text' in o ? o.text : '',
     colors: o.colors || ['R'], color_identity: o.colors || ['R'], power: o.power, toughness: o.toughness,
-    image_uris: o.noImage ? undefined : img(o.n), card_faces: o.faces,
+    image_uris: o.noImage ? undefined : img(o.n), card_faces: o.faces, keywords: o.keywords || [],
     prices: { eur: o.eur ?? '0.50', eur_foil: o.eurFoil ?? '2.00', usd: '0.60', usd_foil: '2.50' },
     scryfall_uri: `https://scryfall.com/card/${o.set}/${o.cn}/x`,
   };
@@ -48,11 +49,11 @@ const RAW_CARDS = [
   // Set AAA (Erweiterung 2024)
   raw({ n: 1, oracle: 1, name: 'Lightning Bolt', set: 'aaa', cn: 1, text: BOLT, rarity: 'uncommon', released: '2024-02-01' }),
   raw({ n: 2, oracle: 1, name: 'Lightning Bolt', set: 'aaa', cn: 301, text: BOLT, rarity: 'uncommon', border: 'borderless', frameEffects: ['showcase'], released: '2024-02-01', eur: '5.00', eurFoil: '12.00' }),
-  raw({ n: 3, name: 'Grizzly Bears', set: 'aaa', cn: 2, text: '', type: 'Creature — Bear', mana: '{1}{G}', cmc: 2, colors: ['G'], power: '2', toughness: '2', released: '2024-02-01' }),
+  raw({ n: 3, name: 'Grizzly Bears', set: 'aaa', cn: 2, text: '', type: 'Legendary Creature — Bear', keywords: ['Vigilance'], mana: '{1}{G}', cmc: 2, colors: ['G'], power: '2', toughness: '2', released: '2024-02-01' }),
   raw({ n: 4, name: 'Counterspell', set: 'aaa', cn: 3, text: 'Counter target spell.', mana: '{U}{U}', cmc: 2, colors: ['U'], rarity: 'rare', released: '2024-02-01', eur: '3.00' }),
   raw({ n: 5, name: 'Forest', set: 'aaa', cn: 280, text: '({T}: Add {G}.)', type: 'Basic Land — Forest', mana: '', cmc: 0, colors: [], released: '2024-02-01', eur: '0.05' }),
   raw({ n: 6, name: 'Boros Charm', set: 'aaa', cn: 4, text: 'Choose one —', type: 'Instant', mana: '{R}{W}', cmc: 2, colors: ['R', 'W'], rarity: 'mythic', released: '2024-02-01' }),
-  raw({ n: 7, name: 'Delver of Secrets // Insectile Aberration', set: 'aaa', cn: 5, layout: 'transform', noImage: true, colors: ['U'], released: '2024-02-01',
+  raw({ n: 7, name: 'Delver of Secrets // Insectile Aberration', set: 'aaa', cn: 5, layout: 'transform', noImage: true, colors: ['U'], released: '2024-02-01', keywords: ['Transform', 'Flying'],
     text: undefined, type: undefined, mana: undefined,
     faces: [
       { object: 'card_face', name: 'Delver of Secrets', mana_cost: '{U}', type_line: 'Creature — Human Wizard', oracle_text: 'At the beginning of your upkeep, look at the top card.', power: '1', toughness: '1', image_uris: img(7) },
@@ -69,6 +70,27 @@ const RAW_CARDS = [
   raw({ n: 30, name: 'Goblin', set: 'tok', cn: 1, type: 'Token Creature — Goblin', released: '2024-02-01' }),
 ];
 
+/** Deutsche Drucke (nur für Set AAA – BBB hat keine deutsche Version). */
+function rawDe(o) {
+  const en = RAW_CARDS.find((c) => c.id === uuid(o.en));
+  return {
+    object: 'card', id: uuid(500 + o.en), oracle_id: en.oracle_id, name: en.name, lang: 'de', set: en.set,
+    collector_number: en.collector_number, printed_name: o.name, printed_type_line: o.type, printed_text: o.text,
+    image_status: o.imageStatus || 'highres_scan', image_uris: o.faces ? undefined : img(500 + o.en), card_faces: o.faces,
+    games: ['paper'], prices: { eur: null },
+  };
+}
+const RAW_DE = [
+  rawDe({ en: 1, name: 'Blitzschlag', type: 'Spontanzauber', text: 'Blitzschlag fügt einem Ziel deiner Wahl 3 Schadenspunkte zu.' }),
+  rawDe({ en: 2, name: 'Blitzschlag', type: 'Spontanzauber', text: 'Blitzschlag fügt einem Ziel deiner Wahl 3 Schadenspunkte zu.' }),
+  rawDe({ en: 3, name: 'Grizzlybären', type: 'Legendäre Kreatur — Bär', text: '', imageStatus: 'missing' }),
+  rawDe({ en: 4, name: 'Gegenzauber', type: 'Spontanzauber', text: 'Neutralisiere einen Zauberspruch deiner Wahl.' }),
+  rawDe({ en: 7, faces: [
+    { object: 'card_face', name: 'Delver of Secrets', printed_name: 'Delver der Geheimnisse', printed_type_line: 'Kreatur — Mensch, Zauberer', printed_text: 'Zu Beginn deines Versorgungssegments …', image_uris: img(507) },
+    { object: 'card_face', name: 'Insectile Aberration', printed_name: 'Insektenartige Abscheulichkeit', printed_type_line: 'Kreatur — Mensch, Insekt', printed_text: 'Fliegend', image_uris: img(570) },
+  ] }),
+];
+
 const RAW_SETS = [
   { object: 'set', code: 'aaa', name: 'Alpha Test', set_type: 'expansion', released_at: '2024-02-01', card_count: 7, digital: false, icon_svg_uri: 'https://svgs.scryfall.io/sets/aaa.svg' },
   { object: 'set', code: 'bbb', name: 'BBB Masters', set_type: 'masters', released_at: '2025-05-01', card_count: 4, digital: false, icon_svg_uri: 'https://evil.example/x.svg' },
@@ -78,7 +100,7 @@ const RAW_SETS = [
 ];
 
 /** Simulierte Scryfall-API. pageSize klein, damit Paginierung getestet wird. */
-function fakeApi({ pageSize = 2, failFirst = 0, failStatus = 429, contentType = 'application/json', nextPageHost = 'api.scryfall.com' } = {}) {
+function fakeApi({ pageSize = 2, failFirst = 0, failStatus = 429, contentType = 'application/json', nextPageHost = 'api.scryfall.com', failGerman = false } = {}) {
   const calls = [];
   let failures = failFirst;
   const fetchImpl = async (url, opts) => {
@@ -93,8 +115,11 @@ function fakeApi({ pageSize = 2, failFirst = 0, failStatus = 429, contentType = 
       let hits = [];
       const e = /e:([a-z0-9]+)/.exec(q);
       const o = /oracleid:([0-9a-f-]+)/.exec(q);
-      if (e) hits = RAW_CARDS.filter((c) => c.set === e[1]);
-      if (o) hits = RAW_CARDS.filter((c) => c.oracle_id === o[1]);
+      const german = /lang:de/.test(q);
+      if (german && failGerman) return json({ object: 'error' }, 500);
+      const pool = german ? RAW_DE : RAW_CARDS;
+      if (e) hits = pool.filter((c) => c.set === e[1]);
+      if (o) hits = pool.filter((c) => c.oracle_id === o[1]);
       if (hits.length === 0) return json({ object: 'error', code: 'not_found' }, 404);
       const slice = hits.slice((page - 1) * pageSize, page * pageSize);
       const hasMore = page * pageSize < hits.length;
@@ -108,7 +133,11 @@ function fakeApi({ pageSize = 2, failFirst = 0, failStatus = 429, contentType = 
 }
 
 const slim = (n) => slimCard(RAW_CARDS.find((c) => c.id === uuid(n)));
-const setPrints = (code) => variants.annotateStandard(RAW_CARDS.filter((c) => c.set === code).map(slimCard).filter(Boolean));
+const setPrints = (code) => {
+  const prints = RAW_CARDS.filter((c) => c.set === code).map(slimCard).filter(Boolean);
+  attachLocalized(prints, RAW_DE.filter((c) => c.set === code).map(slimLocalized));
+  return variants.annotateStandard(prints);
+};
 
 async function makeRepo(opts = {}) {
   const { api, calls } = fakeApi(opts);
@@ -442,7 +471,7 @@ describe('Gruppen und Filter', () => {
     const bolt = global.find((g) => g.identity === slim(1).identity);
     assert.deepEqual(bolt.sets.sort(), ['aaa', 'bbb']);
     assert.equal(bolt.prints.length, 4);
-    assert.equal(bolt.standard.set, 'bbb', 'globaler Standard aus neuestem Set');
+    assert.equal(bolt.standard.set, 'aaa', 'globaler Standard bevorzugt deutsche Version');
     assert.equal(bolt.released, '2024-02-01', 'frühestes Erscheinen');
   });
 
@@ -452,7 +481,7 @@ describe('Gruppen und Filter', () => {
     assert.equal(mergeSummary(null, a), a);
     const m = mergeSummary(a, b);
     assert.deepEqual(m.sets.sort(), ['aaa', 'bbb']);
-    assert.equal(m.standard.set, 'bbb');
+    assert.equal(m.standard.set, 'aaa', 'Druck mit deutscher Version bevorzugt');
     assert.equal(m.released, '2024-02-01');
     assert.deepEqual(m.prints, []);
   });
@@ -474,7 +503,7 @@ describe('Gruppen und Filter', () => {
     const aaa = setPrints('aaa');
     col.add(aaa.find((p) => p.cn === '1'), 'nonfoil');
     col.add(aaa.find((p) => p.cn === '3'), 'foil');
-    const names = (status) => applyCriteria(groups, { status, sort: 'name' }, col).map((g) => g.name);
+    const names = (status) => applyCriteria(groups, { status, sort: 'name', lang: 'en' }, col).map((g) => g.name);
     assert.deepEqual(names('owned'), ['Counterspell', 'Lightning Bolt']);
     assert.equal(names('missing').length, 4);
     assert.deepEqual(names('onlyStandard'), ['Lightning Bolt']);
@@ -488,7 +517,7 @@ describe('Gruppen und Filter', () => {
   test('Farbe, Seltenheit, Typ und Textsuche kombinieren', () => {
     const groups = buildGroups(setPrints('aaa'), 'set');
     const col = new Collection();
-    const run = (c) => applyCriteria(groups, c, col).map((g) => g.name);
+    const run = (c) => applyCriteria(groups, { lang: 'en', ...c }, col).map((g) => g.name);
     assert.deepEqual(run({ colors: ['U'] }), ['Counterspell', 'Delver of Secrets // Insectile Aberration']);
     assert.deepEqual(run({ rarities: ['mythic'] }), ['Boros Charm']);
     assert.deepEqual(run({ types: ['land'] }), ['Forest']);
@@ -501,8 +530,8 @@ describe('Gruppen und Filter', () => {
     const groups = buildGroups([...setPrints('aaa'), ...setPrints('bbb')], 'global');
     const col = new Collection();
     for (const key of Object.keys(SORTS)) {
-      const asc = applyCriteria(groups, { sort: key, dir: 'asc' }, col);
-      const desc = applyCriteria(groups, { sort: key, dir: 'desc' }, col);
+      const asc = applyCriteria(groups, { sort: key, dir: 'asc', lang: 'en' }, col);
+      const desc = applyCriteria(groups, { sort: key, dir: 'desc', lang: 'en' }, col);
       assert.equal(asc.length, groups.length, key);
       for (let i = 1; i < asc.length; i++) assert.ok(SORTS[key].cmp(asc[i - 1], asc[i]) <= 0, `${key} aufsteigend`);
       for (let i = 1; i < desc.length; i++) assert.ok(SORTS[key].cmp(desc[i - 1], desc[i]) >= 0, `${key} absteigend`);
@@ -632,8 +661,9 @@ describe('Scryfall-Client', () => {
     const progress = [];
     const prints = await api.fetchSetCards('bbb', { onProgress: (p) => progress.push(p) });
     assert.equal(prints.length, 4, 'digitale Karte entfernt');
-    assert.equal(calls.length, 3, '5 Treffer / 2 pro Seite = 3 Seiten');
-    assert.equal(progress.at(-1).total, 5);
+    assert.equal(calls.length, 4, '5 Treffer / 2 pro Seite = 3 Seiten + 1 deutsche Abfrage (keine Treffer)');
+    assert.equal(progress.filter((p) => p.phase === 'en').at(-1).total, 5);
+    assert.equal(progress.at(-1).phase, 'de');
     assert.equal(prints.find((p) => p.cn === '10').isStandard, true);
     assert.equal(prints.find((p) => p.cn === '11').isStandard, false);
     assert.match(calls[0].url, /include_extras=true/);
@@ -656,7 +686,7 @@ describe('Scryfall-Client', () => {
   test('next_page auf fremdem Host wird nicht verfolgt', async () => {
     const { api, calls } = fakeApi({ pageSize: 2, nextPageHost: 'evil.example' });
     const prints = await api.fetchSetCards('aaa');
-    assert.equal(calls.length, 1);
+    assert.equal(calls.length, 2, 'je eine Seite Englisch und Deutsch, fremde Folgeseiten ignoriert');
     assert.equal(prints.length, 2);
   });
 
@@ -1010,24 +1040,30 @@ describe('Oberfläche', () => {
     const settings = { ...config.DEFAULT_SETTINGS };
     let s = ui.grid.tileState(bolt, col, settings, 'aaa');
     assert.equal(s.owned, false);
-    assert.equal(s.img, 'https://cards.scryfall.io/small/front/1.jpg');
+    assert.equal(s.img, 'https://cards.scryfall.io/small/front/501.jpg', 'deutsches Bild');
+    assert.equal(s.name, 'Blitzschlag');
+    const en = ui.grid.tileState(bolt, col, { ...settings, cardLanguage: 'en' }, 'aaa');
+    assert.equal(en.img, 'https://cards.scryfall.io/small/front/1.jpg');
+    assert.equal(en.name, 'Lightning Bolt');
+    const bears = buildGroups(aaa, 'set').find((g) => g.name === 'Grizzly Bears');
+    assert.equal(ui.grid.tileState(bears, col, settings, 'aaa').img, 'https://cards.scryfall.io/small/front/3.jpg', 'deutsches Bild fehlt → englisches');
+    assert.equal(ui.grid.tileState(bears, col, settings, 'aaa').name, 'Grizzlybären');
     col.add(aaa.find((p) => p.cn === '301'), 'foil');
     col.add(aaa.find((p) => p.cn === '1'), 'nonfoil');
     s = ui.grid.tileState(bolt, col, settings, 'aaa');
     assert.equal(s.owned, true);
-    assert.equal(s.img, 'https://cards.scryfall.io/small/front/2.jpg', 'Showcase-Foil wird gezeigt');
+    assert.equal(s.img, 'https://cards.scryfall.io/small/front/502.jpg', 'Showcase-Foil wird gezeigt (deutsch)');
     assert.equal(s.foil, true);
     assert.equal(s.copies, 2);
     assert.equal(s.special, true);
     s = ui.grid.tileState(bolt, col, { ...settings, imageMode: 'standard' }, 'aaa');
-    assert.equal(s.img, 'https://cards.scryfall.io/small/front/1.jpg', 'Standardbild erzwungen');
+    assert.equal(s.img, 'https://cards.scryfall.io/small/front/501.jpg', 'Standardbild erzwungen');
     // Nur in anderem Set besessen
     const bbbBolt = buildGroups(setPrints('bbb'), 'set').find((g) => g.identity === bolt.identity);
     s = ui.grid.tileState(bbbBolt, col, settings, 'bbb');
     assert.equal(s.ownedElsewhere, true);
     assert.equal(s.elsewhereSet, 'aaa');
     // Platzhalter-Modus für fehlende Karten
-    const bears = groups.find((g) => g.name === 'Grizzly Bears');
     assert.equal(ui.grid.tileState(bears, col, { ...settings, missingStyle: 'placeholder' }, 'aaa').placeholder, true);
   });
 
@@ -1082,32 +1118,76 @@ describe('Oberfläche', () => {
     } finally { delete globalThis.IntersectionObserver; }
   });
 
-  test('filterBar meldet Status, Sortierung, Richtung, Chips und Suche', async () => {
+  test('filterBar: Status, Farben, Manawert, Sortierung, Richtung, Suche, Zähler', async () => {
     const changes = [];
     const bar = ui.filterBar.filterBar({ onChange: (c) => changes.push(c) });
-    document.body.append(bar);
-    [...bar.querySelectorAll('[role=radio]')].find((b) => b.textContent === 'Fehlen noch').click();
+    document.body.append(bar.el);
+    const q = (sel) => bar.el.querySelector(sel);
+    [...bar.el.querySelectorAll('[role=radio]')].find((b) => b.textContent === 'Fehlen noch').click();
     assert.equal(changes.at(-1).status, 'missing');
-    const sel = bar.querySelector('select');
+    q('[aria-label="Blau"]').click();
+    q('[aria-label="Mehrfarbig"]').click();
+    assert.deepEqual(changes.at(-1).colors, ['U', 'M']);
+    assert.equal(q('[aria-label="Blau"]').getAttribute('aria-pressed'), 'true');
+    assert.equal(q('[aria-label="Blau"] img').getAttribute('src'), 'https://svgs.scryfall.io/card-symbols/U.svg');
+    q('[aria-label="Blau"]').click();
+    assert.deepEqual(changes.at(-1).colors, ['M']);
+    q('[aria-label="Manawert 7+"]').click();
+    q('[aria-label="Manawert 2"]').click();
+    assert.deepEqual(changes.at(-1).cmc, [7, 2]);
+    assert.equal(q('.filter-count').textContent, '3', 'Status + Farbe + Manawert');
+    const sel = q('select');
     sel.value = 'price'; sel.dispatchEvent(new Event('change'));
     assert.equal(changes.at(-1).sort, 'price');
-    bar.querySelector('[aria-label="Sortierrichtung umkehren"]').click();
+    q('[aria-label="Sortierrichtung umkehren"]').click();
     assert.equal(changes.at(-1).dir, 'desc');
-    const blue = [...bar.querySelectorAll('button')].find((b) => b.textContent === 'Blau');
-    blue.click();
-    assert.deepEqual(changes.at(-1).colors, ['U']);
-    blue.click();
-    assert.deepEqual(changes.at(-1).colors, []);
-    [...bar.querySelectorAll('button')].find((b) => b.textContent === 'Mythic').click();
-    assert.deepEqual(changes.at(-1).rarities, ['mythic']);
-    [...bar.querySelectorAll('button')].find((b) => b.textContent === 'Kreatur').click();
-    assert.deepEqual(changes.at(-1).types, ['creature']);
-    const search = bar.querySelector('input[type=search]');
+    const search = q('input[type=search]');
     search.value = '  Bolt\u0000 '; search.dispatchEvent(new Event('input'));
     await wait(250);
     assert.equal(changes.at(-1).text, 'Bolt');
-    assert.equal(bar.querySelectorAll('option').length, Object.keys(SORTS).length - 1, '"Anzahl Sets" nur global');
-    bar.remove();
+    assert.equal(bar.el.querySelectorAll('option').length, Object.keys(SORTS).length - 1, '"Anzahl Sets" nur im Karten-Modus');
+    assert.equal(bar.criteria.status, 'missing');
+    bar.el.remove();
+  });
+
+  test('Filterblatt: Kartentyp, Seltenheit, Schlüsselwörter, Farbmodus, Sets, Zurücksetzen', async () => {
+    const changes = [];
+    const sets = [{ code: 'aaa', name: 'Alpha Test' }, { code: 'bbb', name: 'BBB Masters' }];
+    const bar = ui.filterBar.filterBar({ onChange: (c) => changes.push(c), sets, showSetSort: true });
+    bar.setGroups(buildGroups([...setPrints('aaa'), ...setPrints('bbb')], 'global'));
+    document.body.append(bar.el);
+    bar.el.querySelector('.filter-btn').click();
+    const sheet = document.querySelector('.panel-sheet');
+    const chip = (label) => [...sheet.querySelectorAll('.chip')].find((c) => c.textContent.startsWith(label));
+    chip('Kreatur').click();
+    chip('Legendär').click();
+    assert.deepEqual(changes.at(-1).types, ['creature', 'legendary']);
+    chip('Mythic').click();
+    assert.deepEqual(changes.at(-1).rarities, ['mythic']);
+    assert.ok(chip('Fliegend · 1'), 'Schlüsselwort deutsch mit Anzahl');
+    chip('Fliegend').click();
+    assert.deepEqual(changes.at(-1).keywords, ['Flying']);
+    const kwSearch = sheet.querySelector('input[aria-label="Schlüsselwort suchen"]');
+    kwSearch.value = 'wach'; kwSearch.dispatchEvent(new Event('input'));
+    assert.ok(chip('Wachsamkeit'));
+    assert.ok(chip('Fliegend'), 'gewählte bleiben sichtbar');
+    const exact = sheet.querySelector('input[name=colorMode][value=exact]');
+    exact.checked = true; exact.dispatchEvent(new Event('change'));
+    assert.equal(changes.at(-1).colorMode, 'exact');
+    const setSearch = sheet.querySelector('input[aria-label="Set suchen"]');
+    setSearch.value = 'bbb'; setSearch.dispatchEvent(new Event('input'));
+    assert.equal(sheet.querySelectorAll('.set-checks input').length, 1);
+    const box = sheet.querySelector('.set-checks input');
+    box.checked = true; box.dispatchEvent(new Event('change'));
+    assert.deepEqual(changes.at(-1).sets, ['bbb']);
+    assert.equal(bar.el.querySelector('.filter-count').textContent, '4', 'Typ + Seltenheit + Schlüsselwort + Set');
+    [...sheet.querySelectorAll('button')].find((b) => b.textContent === 'Alle Filter zurücksetzen').click();
+    const last = changes.at(-1);
+    assert.deepEqual([last.types, last.rarities, last.keywords, last.sets, last.colors], [[], [], [], [], []]);
+    assert.equal(last.colorMode, 'any');
+    assert.equal(bar.el.querySelector('.filter-count').hidden, true);
+    assert.equal(document.querySelectorAll('.panel-sheet').length, 0, 'Blatt geschlossen');
+    bar.el.remove();
   });
 
   test('Bestätigungsdialog: Abbrechen, OK, Pflichtwort, Escape', async () => {
@@ -1184,7 +1264,7 @@ describe('Oberfläche', () => {
     // Bild auf diese Variante umschalten
     const newRow = [...panel.querySelectorAll('.variant.owned')][0];
     newRow.querySelector('.thumb').click();
-    assert.match(panel.querySelector('.sheet-img').getAttribute('src'), /normal\/front\/2\.jpg/);
+    assert.match(panel.querySelector('.sheet-img').getAttribute('src'), /normal\/front\/502\.jpg/);
     assert.ok(panel.querySelector('.sheet-img-wrap').classList.contains('foil'));
     // Entfernen
     newRow.querySelector('[aria-label="Foil entfernen"]').click();
@@ -1275,15 +1355,34 @@ describe('Oberfläche', () => {
       assert.match(root().textContent, /Keine Karten/);
     });
 
-    test('Alle-Karten-Ansicht: Karten über alle geladenen Sets', async () => {
+    test('Karten-Modus: alle Karten, deutsch, Arena-Filter', async () => {
       await repo.getSetPrints('bbb');
-      await go('#/all');
+      await go('#/cards');
       assert.match(root().querySelector('.info-box').textContent, /7 verschiedene Karten aus 2 von 2 Sets/);
-      // Standardfilter "Fehlen oder nur Standard": Grizzly (nur Standard) + 6 fehlende = 7
       assert.equal(root().querySelectorAll('.tile').length, 7);
+      assert.equal(root().querySelector('.bottom-nav a.active').dataset.key, 'cards');
+      assert.ok(root().querySelector('.tile[aria-label^="Blitzschlag"]'), 'deutscher Name');
+      assert.ok(root().querySelector('.tile[aria-label^="Lightning Bolt"]'), 'BBB-Bolt mit anderem Text hat keine deutsche Version');
+      root().querySelector('[aria-label="Blau"]').click();
+      assert.equal(root().querySelectorAll('.tile').length, 2);
+      root().querySelector('[aria-label="Manawert 1"]').click();
+      assert.deepEqual([...root().querySelectorAll('.tile')].map((t) => t.getAttribute('aria-label')), ['Delver der Geheimnisse // Insektenartige Abscheulichkeit, fehlt']);
+      root().querySelector('[aria-label="Blau"]').click();
+      root().querySelector('[aria-label="Manawert 1"]').click();
       [...root().querySelectorAll('[role=radio]')].find((b) => b.textContent === 'Gesammelt').click();
       assert.equal(root().querySelectorAll('.tile').length, 1);
-      assert.equal(root().querySelector('.bottom-nav a.active').dataset.key, 'all');
+      [...root().querySelectorAll('[role=radio]')].find((b) => b.textContent === 'Alle').click();
+      const search = root().querySelector('input[type=search]');
+      search.value = 'neutralisiere'; search.dispatchEvent(new Event('input'));
+      await wait(260);
+      assert.equal(root().querySelectorAll('.tile').length, 1, 'Suche im deutschen Text');
+      search.value = ''; search.dispatchEvent(new Event('input'));
+      await wait(260);
+    });
+
+    test('alte Adresse #/all führt in den Karten-Modus', async () => {
+      await go('#/all');
+      assert.equal(dom.window.location.hash, '#/cards');
     });
 
     test('Booster-Ansicht: Karten erfassen, rückgängig, Booster speichern, Tagesziel', async () => {
@@ -1297,7 +1396,7 @@ describe('Oberfläche', () => {
       const input = root().querySelector('input[type=search]');
       input.value = '3'; input.dispatchEvent(new Event('input'));
       const result = root().querySelector('.result');
-      assert.match(result.textContent, /Counterspell/);
+      assert.match(result.textContent, /Gegenzauber/);
       result.click();
       await wait(30);
       assert.equal(root().querySelectorAll('.pack-list li').length, 1);
@@ -1354,7 +1453,7 @@ describe('Oberfläche', () => {
     });
 
     test('keine Ansicht zeigt "null" oder "undefined" als Text', async () => {
-      for (const hash of ['#/sets', '#/set/aaa', '#/all', '#/pack', '#/settings', '#/sets']) {
+      for (const hash of ['#/sets', '#/set/aaa', '#/cards', '#/pack', '#/settings', '#/sets']) {
         await go(hash);
         await wait(40);
         assert.doesNotMatch(root().textContent, /null|undefined|NaN/, hash);
@@ -1366,6 +1465,258 @@ describe('Oberfläche', () => {
       assert.equal(dom.window.location.hash, '#/sets');
       assert.ok(app.ctx.repo === repo);
     });
+  });
+});
+
+// ============================================================================================
+// 12b. Deutsch, Arena-Filter, Karten-Modus (Version 1.1)
+// ============================================================================================
+describe('Deutsche Kartendaten', () => {
+  test('slimLocalized übernimmt gedruckte deutsche Felder, auch bei doppelseitigen Karten', () => {
+    const bolt = slimLocalized(RAW_DE[0]);
+    assert.equal(bolt.name, 'Blitzschlag');
+    assert.equal(bolt.typeLine, 'Spontanzauber');
+    assert.equal(bolt.img.s, 'https://cards.scryfall.io/small/front/501.jpg');
+    const delver = slimLocalized(RAW_DE[4]);
+    assert.equal(delver.name, 'Delver der Geheimnisse // Insektenartige Abscheulichkeit');
+    assert.match(delver.text, /\n\/\/\nFliegend$/);
+    assert.equal(delver.imgBack.s, 'https://cards.scryfall.io/small/front/570.jpg');
+  });
+
+  test('slimLocalized verwirft fehlende/Platzhalter-Bilder, fremde Hosts und Unbrauchbares', () => {
+    assert.equal(slimLocalized(RAW_DE[2]).img, null, 'image_status missing');
+    assert.equal(slimLocalized({ ...RAW_DE[0], image_status: 'placeholder' }).img, null);
+    assert.equal(slimLocalized({ ...RAW_DE[0], image_uris: { small: 'https://evil.example/x.jpg' } }).img, null);
+    assert.equal(slimLocalized({ ...RAW_DE[0], id: 'x' }), null);
+    assert.equal(slimLocalized({ ...RAW_DE[0], set: 'A B' }), null);
+    assert.equal(slimLocalized({ object: 'card', id: uuid(1), set: 'aaa', collector_number: '1', image_status: 'missing' }), null);
+    assert.equal(slimLocalized(null), null);
+  });
+
+  test('attachLocalized verbindet über Set + Sammlernummer', () => {
+    const prints = RAW_CARDS.filter((c) => c.set === 'aaa').map(slimCard);
+    const hits = attachLocalized(prints, RAW_DE.map(slimLocalized));
+    assert.equal(hits, 5);
+    assert.equal(prints.find((p) => p.cn === '3').de.name, 'Gegenzauber');
+    assert.equal(prints.find((p) => p.cn === '4').de, undefined, 'Boros Charm ohne deutsche Version');
+  });
+
+  test('localized fällt auf Englisch zurück; Englisch-Modus ignoriert Deutsch', () => {
+    const [bolt, charm] = [setPrints('aaa').find((p) => p.cn === '1'), setPrints('aaa').find((p) => p.cn === '4')];
+    assert.deepEqual([localized(bolt).name, localized(bolt).isGerman], ['Blitzschlag', true]);
+    assert.equal(localized(bolt, 'en').name, 'Lightning Bolt');
+    assert.equal(localized(bolt, 'en').text, BOLT);
+    assert.deepEqual([localized(charm).name, localized(charm).isGerman], ['Boros Charm', false]);
+    assert.equal(displayName(bolt, 'de'), 'Blitzschlag');
+    assert.equal(smallImage(bolt, 'de'), 'https://cards.scryfall.io/small/front/501.jpg');
+    const bears = setPrints('aaa').find((p) => p.cn === '2');
+    assert.equal(smallImage(bears, 'de'), 'https://cards.scryfall.io/small/front/3.jpg', 'deutsches Bild fehlt');
+    assert.equal(localized(bears).typeLine, 'Legendäre Kreatur — Bär');
+  });
+
+  test('keywordLabel übersetzt bekannte Schlüsselwörter', () => {
+    assert.equal(keywordLabel('Flying'), 'Fliegend');
+    assert.equal(keywordLabel('Flying', 'en'), 'Flying');
+    assert.equal(keywordLabel('Unbekannt'), 'Unbekannt');
+    assert.deepEqual(slim(7).keywords, ['Transform', 'Flying']);
+  });
+
+  test('Scryfall-Client hängt deutsche Daten an – und verkraftet einen Ausfall der deutschen Abfrage', async () => {
+    const ok = fakeApi({ pageSize: 50 });
+    const prints = await ok.api.fetchSetCards('aaa');
+    assert.equal(prints.find((p) => p.cn === '1').de.name, 'Blitzschlag');
+    assert.ok(ok.calls.some((c) => decodeURIComponent(c.url).includes('lang:de')));
+    const broken = fakeApi({ pageSize: 50, failGerman: true });
+    const fallback = await broken.api.fetchSetCards('aaa');
+    assert.equal(fallback.length, 7);
+    assert.ok(fallback.every((p) => !p.de), 'nur Englisch');
+    const byOracle = await ok.api.fetchPrintsByOracle(uuid(1001));
+    assert.equal(byOracle.find((p) => p.set === 'aaa' && p.cn === '1').de.name, 'Blitzschlag');
+  });
+
+  test('veralteter Cache (Datenversion 1) wird automatisch neu geladen, Sammlung bleibt', async () => {
+    const { repo, calls } = await makeRepo();
+    await repo.getSetPrints('aaa');
+    await repo.setCount((await repo.getSetPrints('aaa'))[0], 'nonfoil', 1);
+    const st = await repo.storage.get('setStatus', 'aaa');
+    await repo.storage.put('setStatus', { ...st, v: 1 });
+    repo.setStatus.set('aaa', { ...st, v: 1 });
+    repo.printCache.clear();
+    assert.equal(repo.isSetLoaded('aaa'), false);
+    assert.ok(repo.completionOf('aaa'), 'Fortschritt bleibt sichtbar');
+    const before = calls.length;
+    await repo.getSetPrints('aaa');
+    assert.ok(calls.length > before, 'neu geladen');
+    assert.equal(repo.isSetLoaded('aaa'), true);
+    assert.equal(repo.collection.size, 1);
+    assert.ok(repo.collection.toArray()[0].imgDe, 'deutsches Bild im Sammlungseintrag ergänzt');
+  });
+
+  test('Backup übernimmt Sprache, Startmodus und deutsches Bild', async () => {
+    const doc = await buildExport({ entries: [{ ...entryFromPrint(setPrints('aaa')[0]), counts: { nonfoil: 1, foil: 0, etched: 0 } }], packs: [], settings: { cardLanguage: 'en', startMode: 'cards' } });
+    const res = await parseImport(JSON.stringify(doc));
+    assert.equal(res.data.settings.cardLanguage, 'en');
+    assert.equal(res.data.settings.startMode, 'cards');
+    assert.equal(res.data.entries[0].imgDe, 'https://cards.scryfall.io/small/front/501.jpg');
+    const bad = await parseImport(JSON.stringify({ app: 'mtg-sammlung', schema: 1, data: { entries: [], settings: { cardLanguage: 'xx', startMode: 'hack' } } }));
+    assert.equal(bad.data.settings.cardLanguage, 'de');
+    assert.equal(bad.data.settings.startMode, 'sets');
+  });
+});
+
+describe('Arena-Filter', () => {
+  const g = (colors, extra = {}) => ({ colors, typeLine: 'Instant', ...extra });
+
+  test('Farbmodus "enthält": irgendeine gewählte Farbe, farblos, mehrfarbig', () => {
+    assert.equal(matchesColors(g(['U']), ['U']), true);
+    assert.equal(matchesColors(g(['U', 'R']), ['R']), true);
+    assert.equal(matchesColors(g(['G']), ['U']), false);
+    assert.equal(matchesColors(g([]), ['C']), true);
+    assert.equal(matchesColors(g(['W']), ['C']), false);
+    assert.equal(matchesColors(g(['W', 'U']), ['M']), true);
+    assert.equal(matchesColors(g(['W']), ['M']), false);
+    assert.equal(matchesColors(g(['W']), []), true);
+  });
+
+  test('Farbmodus "genau": exakt diese Farben', () => {
+    assert.equal(matchesColors(g(['U', 'R']), ['U', 'R'], 'exact'), true);
+    assert.equal(matchesColors(g(['U']), ['U', 'R'], 'exact'), false);
+    assert.equal(matchesColors(g(['U', 'R', 'G']), ['U', 'R'], 'exact'), false);
+    assert.equal(matchesColors(g([]), ['C'], 'exact'), true);
+    assert.equal(matchesColors(g(['W', 'B']), ['M'], 'exact'), true);
+    assert.equal(matchesColors(g(['W']), ['W', 'M'], 'exact'), false);
+  });
+
+  test('Farbmodus "höchstens": Teilmenge (farblos immer dabei)', () => {
+    assert.equal(matchesColors(g(['U']), ['U', 'R'], 'atMost'), true);
+    assert.equal(matchesColors(g(['U', 'R']), ['U', 'R'], 'atMost'), true);
+    assert.equal(matchesColors(g(['U', 'G']), ['U', 'R'], 'atMost'), false);
+    assert.equal(matchesColors(g([]), ['U'], 'atMost'), true);
+    assert.equal(matchesColors(g(['U']), ['U', 'R', 'M'], 'atMost'), false);
+  });
+
+  test('Manawert-Stufen, Kartentypen inkl. Legendär, Schlüsselwörter, Sets', () => {
+    assert.deepEqual([0, 1, 6.5, 7, 12, -1, undefined].map(cmcBucket), [0, 1, 6, 7, 7, 0, 0]);
+    assert.deepEqual(typeCategories({ typeLine: 'Legendary Artifact Creature — Golem' }), ['creature', 'artifact', 'legendary']);
+    assert.deepEqual(typeCategories({ typeLine: 'Legendary Conspiracy' }), ['legendary', 'other']);
+    assert.equal(typeCategory({ typeLine: 'Legendary Creature' }), 'creature');
+    assert.deepEqual(typeCategories({ typeLine: 'Basic Land — Forest' }), ['land', 'basic']);
+    const groups = buildGroups([...setPrints('aaa'), ...setPrints('bbb')], 'global');
+    const col = new Collection();
+    const run = (c) => applyCriteria(groups, { lang: 'en', sort: 'name', ...c }, col).map((x) => x.name);
+    assert.deepEqual(run({ cmc: [2] }), ['Boros Charm', 'Counterspell', 'Grizzly Bears']);
+    assert.deepEqual(run({ cmc: [0, 7] }), ['Forest']);
+    assert.deepEqual(run({ types: ['legendary'] }), ['Grizzly Bears']);
+    assert.deepEqual(run({ types: ['basic'] }), ['Forest']);
+    assert.deepEqual(run({ keywords: ['Flying'] }), ['Delver of Secrets // Insectile Aberration']);
+    assert.deepEqual(run({ keywords: ['Flying', 'Vigilance'] }), [], 'alle gewählten müssen zutreffen');
+    assert.deepEqual(run({ sets: ['bbb'] }), ['Counterspell', 'Lightning Bolt', 'Lightning Bolt']);
+    assert.deepEqual(run({ colors: ['R', 'W'], colorMode: 'exact' }), ['Boros Charm']);
+  });
+
+  test('Suche und Namenssortierung auf Deutsch', () => {
+    const groups = buildGroups(setPrints('aaa'), 'set');
+    const col = new Collection();
+    const de = applyCriteria(groups, { sort: 'name', lang: 'de' }, col).map((x) => displayName(x.standard, 'de'));
+    assert.deepEqual(de, [...de].sort((a, b) => a.localeCompare(b, 'de')));
+    assert.ok(de.includes('Gegenzauber'));
+    assert.deepEqual(applyCriteria(groups, { text: 'schadenspunkte' }, col).map((x) => x.name), ['Lightning Bolt']);
+    assert.deepEqual(applyCriteria(groups, { text: 'damage to any' }, col).map((x) => x.name), ['Lightning Bolt'], 'Englisch findet auch');
+  });
+
+  test('activeFilterCount und keywordStats', () => {
+    assert.equal(activeFilterCount({}), 0);
+    assert.equal(activeFilterCount({ status: 'owned', colors: ['U'], cmc: [1, 2], keywords: ['Flying'] }), 4);
+    const stats = keywordStats([{ keywords: ['Flying', 'Haste'] }, { keywords: ['Flying'] }, {}]);
+    assert.deepEqual(stats, [{ keyword: 'Flying', count: 2 }, { keyword: 'Haste', count: 1 }]);
+  });
+});
+
+describe('Oberfläche 1.1', () => {
+  let dom;
+  let ui;
+  const wait = (ms = 30) => new Promise((r) => setTimeout(r, ms));
+
+  before(async () => {
+    dom = new JSDOM('<!DOCTYPE html><html><body><div id="app"></div></body></html>', { url: 'https://localhost/', virtualConsole: new VirtualConsole(), pretendToBeVisual: true });
+    for (const k of ['window', 'document', 'Node', 'HTMLElement', 'Event', 'KeyboardEvent', 'MouseEvent', 'getComputedStyle']) {
+      globalThis[k] = k === 'window' ? dom.window : dom.window[k];
+    }
+    dom.window.scrollTo = () => {};
+    ui = {
+      symbols: await import('../src/ui/components/symbols.js'),
+      sheet: await import('../src/ui/components/cardSheet.js'),
+      app: await import('../src/ui/app.js'),
+      pack: await import('../src/ui/views/packView.js'),
+    };
+  });
+
+  test('Mana-Symbole: URLs, Hybrid, unbekannte Symbole als Text', () => {
+    assert.equal(ui.symbols.symbolUrl('W'), 'https://svgs.scryfall.io/card-symbols/W.svg');
+    assert.equal(ui.symbols.symbolUrl('2/U'), 'https://svgs.scryfall.io/card-symbols/2U.svg');
+    assert.equal(ui.symbols.symbolUrl('../x'), null);
+    const cost = ui.symbols.manaCost('{2}{U}{U} // {R}');
+    assert.deepEqual([...cost.querySelectorAll('img')].map((i) => i.getAttribute('alt')), ['{2}', '{U}', '{U}', '{R}']);
+    assert.match(cost.textContent, /\/\//);
+    assert.equal(ui.symbols.manaSymbol('<x>').tagName, 'SPAN');
+    assert.equal(ui.symbols.manaCost('').childNodes.length, 0);
+  });
+
+  test('Kartenblatt zeigt Deutsch, Mana-Symbole, Schlüsselwörter und englischen Originaltext', async () => {
+    const { repo } = await makeRepo();
+    const aaa = await repo.getSetPrints('aaa');
+    const delver = buildGroups(aaa, 'set').find((x) => x.name.startsWith('Delver'));
+    const sheet = ui.sheet.openCardSheet({ repo }, { group: delver, contextSet: 'aaa' });
+    await wait();
+    const el = sheet.el;
+    assert.equal(el.querySelector('.sheet-title').textContent, 'Delver der Geheimnisse // Insektenartige Abscheulichkeit');
+    assert.match(el.querySelector('.oracle').textContent, /Versorgungssegments/);
+    assert.deepEqual([...el.querySelectorAll('.keywords .chip')].map((c) => c.textContent), ['Transformieren', 'Fliegend']);
+    assert.match(el.querySelector('details.english').textContent, /Delver of Secrets/);
+    assert.equal(el.querySelector('.type-line img').getAttribute('src'), 'https://svgs.scryfall.io/card-symbols/U.svg');
+    assert.match(el.querySelector('.sheet-img').getAttribute('src'), /normal\/front\/507\.jpg/);
+    sheet.close();
+    const charm = buildGroups(aaa, 'set').find((x) => x.name === 'Boros Charm');
+    const s2 = ui.sheet.openCardSheet({ repo }, { group: charm, contextSet: 'aaa' });
+    await wait();
+    assert.match(s2.el.textContent, /Keine deutsche Version vorhanden/);
+    assert.match(s2.el.querySelector('.variant .tags').textContent, /nur Englisch/);
+    s2.close();
+  });
+
+  test('Booster-Suche findet deutsche und englische Namen', () => {
+    const prints = setPrints('aaa');
+    assert.deepEqual(ui.pack.findPrints(prints, 'gegen').map((p) => p.cn), ['3']);
+    assert.deepEqual(ui.pack.findPrints(prints, 'counter').map((p) => p.cn), ['3']);
+    assert.deepEqual(ui.pack.findPrints(prints, 'blitz').map((p) => p.cn), ['1', '301']);
+  });
+
+  test('Startmodus und Sprachwechsel in der App', async () => {
+    const { repo } = await makeRepo();
+    await repo.refreshSets();
+    await repo.getSetPrints('aaa');
+    await repo.updateSettings({ startMode: 'cards' });
+    const root = document.getElementById('app');
+    dom.window.history.replaceState(null, '', '/');
+    const app = ui.app.createApp({ root, repo, win: dom.window });
+    await wait(60);
+    assert.equal(dom.window.location.hash, '#/cards', 'startet im Karten-Modus');
+    assert.equal(root.querySelector('.bottom-nav a.active').dataset.key, 'cards');
+    assert.ok(root.querySelector('.tile[aria-label^="Gegenzauber"]'));
+    await repo.updateSettings({ cardLanguage: 'en' });
+    await wait(60);
+    assert.ok(root.querySelector('.tile[aria-label^="Counterspell"]'), 'Sprache sofort umgestellt');
+    dom.window.location.hash = '#/settings';
+    await wait(60);
+    const de = root.querySelector('input[name=cardLanguage][value=de]');
+    de.checked = true; de.dispatchEvent(new Event('change'));
+    const sets = root.querySelector('input[name=startMode][value=sets]');
+    sets.checked = true; sets.dispatchEvent(new Event('change'));
+    await wait(20);
+    assert.equal(repo.settings.cardLanguage, 'de');
+    assert.equal(repo.settings.startMode, 'sets');
+    assert.deepEqual(ui.app.NAV_ITEMS.map((n) => n.label), ['Sets', 'Karten', 'Booster', 'Einstellungen']);
+    assert.ok(app);
   });
 });
 

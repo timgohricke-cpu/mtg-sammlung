@@ -1,11 +1,18 @@
 // Zentrale Konfiguration. Alles, was sich zwischen Versionen ändern kann, steht hier.
 // Änderungen an Allowlists müssen auch in index.html (Content-Security-Policy) und sw.js nachgezogen werden.
 
-export const APP_VERSION = '1.0.0';
+export const APP_VERSION = '1.1.0';
 
 /** Version des lokalen Datenbank-Schemas (IndexedDB). Bei Änderung Migration in data/storage.js ergänzen. */
 export const DB_NAME = 'mtg-sammlung';
 export const DB_VERSION = 1;
+
+/**
+ * Version der zwischengespeicherten Kartendaten. Erhöhen, wenn neue Felder aus Scryfall gebraucht werden:
+ * Bereits geladene Sets gelten dann als veraltet und werden beim nächsten Öffnen neu geladen (Sammlung bleibt erhalten).
+ * 2 = deutsche Texte/Bilder + Schlüsselwörter.
+ */
+export const CARD_DATA_VERSION = 2;
 
 /** Version des Export-/Backup-Formats. Bei Änderung Migration in core/schema.js ergänzen. */
 export const EXPORT_SCHEMA_VERSION = 1;
@@ -47,6 +54,10 @@ export const DEFAULT_SETTINGS = Object.freeze({
   hiddenSetTypes: [...DEFAULT_HIDDEN_SET_TYPES],
   /** Zielanzahl Booster pro Tag (aus dem Chat: 2–4) */
   dailyPackGoal: 4,
+  /** 'de' = deutsche Texte/Bilder (Englisch, wenn es keine deutsche Version gibt), 'en' = immer Englisch */
+  cardLanguage: 'de',
+  /** Modus beim Öffnen der App: 'sets' oder 'cards' */
+  startMode: 'sets',
 });
 
 export const RARITY_ORDER = Object.freeze({ common: 0, uncommon: 1, rare: 2, mythic: 3, special: 4, bonus: 5 });

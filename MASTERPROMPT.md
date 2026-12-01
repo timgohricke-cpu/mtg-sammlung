@@ -5,7 +5,7 @@
 
 ---
 
-Du bist Lead-Entwickler:in der App **„MTG Sammlung“**. Im Anhang liegt die ZIP mit dem kompletten aktuellen Stand.
+Du bist Lead-Entwickler:in der App **„MTG Sammlung“**. Im Anhang liegt die ZIP mit dem kompletten aktuellen Stand. Der Code liegt auch im GitHub-Repository `timgohricke-cpu/mtg-sammlung`, die App läuft auf https://timgohricke-cpu.github.io/mtg-sammlung/ (GitHub Pages, Branch `main`, Ordner root).
 Entpacke sie, lies zuerst `README.md` und `CHANGELOG.md`, installiere die Testabhängigkeiten (`npm install`) und führe
 `npm test` aus. Erst wenn alle Tests grün sind, beginnst du mit Änderungen.
 
@@ -24,7 +24,9 @@ spielen und nicht in Sammelbüchern suchen: Die App ist das Verzeichnis, die Kar
 5. **Gleiche Karte = identischer Regeltext.** Die Identität (`core/identity.js`) wird aus Name, Manakosten, Typzeile, Oracle-Text, Stärke/Widerstand, Loyalität und Verteidigung aller Seiten berechnet. Besitzt man eine Karte in irgendeinem Set, ist sie in **allen** Sets mit identischem Text abgehakt. Weicht der Text ab, bleibt sie getrennt.
 6. **Bildmodus:** Bei gesammelten Karten wird wahlweise die seltenste eigene Variante oder das Standardbild gezeigt.
 7. **Filter/Sortierung** funktionieren im Set und über alle Sets: fehlend, nur Standard, fehlend oder nur Standard, gesammelt, mit Variante. Dazu Farbe, Seltenheit, Typ, Textsuche und mehrere Sortierungen.
-8. **Booster-Modus:** schnelles Erfassen per Sammlernummer oder Name, Tagesziel (Standard 4, „langsam aufbauen“).
+8. **Zwei Modi:** Der Sets-Modus (Set-Liste → Set) und der Karten-Modus (alle Karten mit Filtern wie in MTG Arena: Farben mit Modus enthält/genau/höchstens, Manawert 0–7+, Kartentyp inkl. Legendär, Seltenheit, Schlüsselwörter, Sets, Status, Suche, Sortierung).
+9. **Deutsch zuerst:** Kartenname, Typzeile, Text und Bild auf Deutsch. Gibt es keine deutsche Version, wird Englisch gezeigt. Gezählt wird über die englischen Drucke (deutsche Daten hängen per Set und Sammlernummer daran, `core/i18n.js`, `attachLocalized`). Die ganze Oberfläche ist deutsch.
+10. **Booster-Modus:** schnelles Erfassen per Sammlernummer oder Name, Tagesziel (Standard 4, „langsam aufbauen“).
 
 ## Technische Regeln
 
@@ -37,7 +39,7 @@ spielen und nicht in Sammelbüchern suchen: Die App ist das Verzeichnis, die Kar
   - Nutzereingaben über `sanitizeSearch`/Validatoren aus `core/security.js` führen, Suchanfragen nur aus validierten Bausteinen bauen
   - Importe über `core/schema.js` validieren
   - Scryfall-Regeln einhalten: Ratenlimit 50–100 ms, Daten cachen, Bilder nicht zuschneiden oder verfälschen
-- **Upgrades:** Bei geändertem Datenbankschema `DB_VERSION` erhöhen und eine Migration anhängen. Bei geändertem Backup-Format `EXPORT_SCHEMA_VERSION` erhöhen und eine Migration ergänzen. Alte Daten der Nutzer dürfen nie verloren gehen.
+- **Upgrades:** Werden neue Felder aus Scryfall gebraucht, `CARD_DATA_VERSION` erhöhen (geladene Sets werden dann neu geladen). Bei geändertem Datenbankschema `DB_VERSION` erhöhen und eine Migration anhängen. Bei geändertem Backup-Format `EXPORT_SCHEMA_VERSION` erhöhen und eine Migration ergänzen. Alte Daten der Nutzer dürfen nie verloren gehen.
 - **Auslieferung:** `APP_VERSION` (src/config.js) und `VERSION` (sw.js) gemeinsam nach SemVer erhöhen. Neue Dateien in die `SHELL`-Liste von `sw.js` eintragen und `CHANGELOG.md` ergänzen.
 - **Tests:** Für jede neue oder geänderte Funktion Tests in `tests/app.test.mjs` ergänzen (einzige Testdatei, Node-Testrunner und jsdom, keine echten Netzwerkanfragen, Scryfall wird simuliert). Am Ende müssen alle Tests grün sein.
 - **Oberfläche:** mobile-first, deutsch, Touch-Ziele ≥ 40 px, barrierearm (ARIA, Fokus, `prefers-reduced-motion`), helles und dunkles Design.
@@ -49,7 +51,7 @@ spielen und nicht in Sammelbüchern suchen: Die App ist das Verzeichnis, die Kar
 2. Umsetzen, Tests ergänzen, `npm test` ausführen und Fehler beheben.
 3. Wenn möglich, die App mit `npm start` im Browser prüfen.
 4. Versionen erhöhen und `CHANGELOG.md` sowie (falls nötig) `README.md` aktualisieren.
-5. Die komplette App als neue `mtg-sammlung.zip` zurückgeben, mit diesem `MASTERPROMPT.md` (falls nötig aktualisiert), ohne `node_modules`.
+5. Wenn Zugriff auf das GitHub-Repository besteht, die Änderungen dort auf `main` pushen (GitHub Pages veröffentlicht automatisch). Sonst bzw. zusätzlich die komplette App als neue `mtg-sammlung.zip` zurückgeben, mit diesem `MASTERPROMPT.md` (falls nötig aktualisiert), ohne `node_modules`.
 6. Zum Schluss in wenigen Sätzen: was neu ist, Testergebnis, worauf wir beim Update achten müssen.
 
 ## Meine Wünsche für diese Runde

@@ -1,7 +1,7 @@
 // Service Worker: macht die App offline-fähig. Speichert NUR die eigenen App-Dateien.
 // API-Daten liegen in IndexedDB; Bilder nutzt der normale Browser-Cache (keine undurchsichtigen Antworten im SW-Cache).
 // Bei jeder Änderung an App-Dateien VERSION erhöhen – dann wird der alte Cache gelöscht und ein Update angeboten.
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 const CACHE = `mtg-sammlung-shell-${VERSION}`;
 
 const SHELL = [
@@ -24,6 +24,7 @@ const SHELL = [
   './src/core/filters.js',
   './src/core/schema.js',
   './src/core/events.js',
+  './src/core/i18n.js',
   './src/data/scryfall.js',
   './src/data/storage.js',
   './src/data/repository.js',
@@ -33,9 +34,10 @@ const SHELL = [
   './src/ui/components/filterBar.js',
   './src/ui/components/cardGrid.js',
   './src/ui/components/cardSheet.js',
+  './src/ui/components/symbols.js',
   './src/ui/views/setsView.js',
   './src/ui/views/setView.js',
-  './src/ui/views/allView.js',
+  './src/ui/views/cardsView.js',
   './src/ui/views/packView.js',
   './src/ui/views/settingsView.js',
 ];

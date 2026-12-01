@@ -1,7 +1,9 @@
-// Filtern und Sortieren von Kartengruppen. Neue Filter/Sortierungen werden hier registriert (modular).
+// Filtern und Sortieren von Kartengruppen – angelehnt an das Filtersystem von MTG Arena.
+// Neue Filter/Sortierungen werden hier registriert; Filterleiste und Filterblatt bauen sich daraus auf.
 import { RARITY_ORDER } from '../config.js';
 import { sanitizeSearch } from './security.js';
 import { compareCollectorNumbers } from './variants.js';
+import { localized } from './i18n.js';
 
 export const STATUS_FILTERS = Object.freeze({
   all: { label: 'Alle', test: () => true },
@@ -12,6 +14,7 @@ export const STATUS_FILTERS = Object.freeze({
   special: { label: 'Mit Variante', test: (g, c) => c.ownsSpecial(g.identity) },
 });
 
+/** Kartentypen. supertype: true = Zusatzmerkmal (z. B. Legendär), zählt nicht als Haupttyp beim Sortieren. */
 export const TYPE_CATEGORIES = Object.freeze([
   { key: 'creature', label: 'Kreatur', match: /\bCreature\b/ },
   { key: 'planeswalker', label: 'Planeswalker', match: /\bPlaneswalker\b/ },
@@ -21,15 +24,30 @@ export const TYPE_CATEGORIES = Object.freeze([
   { key: 'artifact', label: 'Artefakt', match: /\bArtifact\b/ },
   { key: 'battle', label: 'Kampf', match: /\bBattle\b/ },
   { key: 'land', label: 'Land', match: /\bLand\b/ },
+  { key: 'legendary', label: 'Legendär', match: /\bLegendary\b/, supertype: true },
+  { key: 'basic', label: 'Standardland', match: /\bBasic\b/, supertype: true },
 ]);
 
+/** Farbschalter wie in Arena: fünf Farben, farblos, mehrfarbig. */
 export const COLOR_CATEGORIES = Object.freeze([
   { key: 'W', label: 'Weiß' }, { key: 'U', label: 'Blau' }, { key: 'B', label: 'Schwarz' },
-  { key: 'R', label: 'Rot' }, { key: 'G', label: 'Grün' }, { key: 'M', label: 'Mehrfarbig' },
-  { key: 'C', label: 'Farblos' }, { key: 'L', label: 'Land' },
+  { key: 'R', label: 'Rot' }, { key: 'G', label: 'Grün' }, { key: 'C', label: 'Farblos' }, { key: 'M', label: 'Mehrfarbig' },
 ]);
 
-/** Farbkategorie einer Gruppe: W/U/B/R/G, M (mehrfarbig), C (farblos), L (Land). */
+export const COLOR_MODES = Object.freeze({
+  any: 'Enthält eine der Farben',
+  exact: 'Genau diese Farben',
+  atMost: 'Höchstens diese Farben',
+});
+
+/** Manawert-Schalter 0–6 und 7+. */
+export const CMC_BUCKETS = Object.freeze([0, 1, 2, 3, 4, 5, 6, 7]);
+export const cmcBucket = (cmc) => Math.min(7, Math.max(0, Math.floor(Number(cmc) || 0)));
+export const cmcLabel = (b) => (b === 7 ? '7+' : String(b));
+
+const WUBRG = ['W', 'U', 'B', 'R', 'G'];
+
+/** Farbkategorie einer Gruppe (fürs Sortieren): W/U/B/R/G, M (mehrfarbig), C (farblos), L (Land). */
 export function colorCategory(g) {
   const colors = g.colors || [];
   if (colors.length > 1) return 'M';
@@ -37,9 +55,38 @@ export function colorCategory(g) {
   return /\bLand\b/.test(g.typeLine || '') ? 'L' : 'C';
 }
 
+/** Alle Typkategorien einer Karte (eine Artefaktkreatur ist Artefakt UND Kreatur). */
+export function typeCategories(g) {
+  const tl = g.typeLine || '';
+  const keys = TYPE_CATEGORIES.filter((t) => t.match.test(tl)).map((t) => t.key);
+  if (!keys.some((k) => !TYPE_CATEGORIES.find((t) => t.key === k).supertype)) keys.push('other');
+  return keys;
+}
+
+/** Haupttyp (fürs Sortieren). */
 export function typeCategory(g) {
-  const hit = TYPE_CATEGORIES.find((t) => t.match.test(g.typeLine || ''));
-  return hit ? hit.key : 'other';
+  return typeCategories(g).find((k) => k === 'other' || !TYPE_CATEGORIES.find((t) => t.key === k).supertype);
+}
+
+/** Prüft die Farbauswahl im gewählten Modus. */
+export function matchesColors(g, chosen, mode = 'any') {
+  if (!chosen || chosen.length === 0) return true;
+  const cs = (g.colors || []).filter((c) => WUBRG.includes(c));
+  const want = new Set(chosen.filter((c) => WUBRG.includes(c)));
+  const wantC = chosen.includes('C');
+  const wantM = chosen.includes('M');
+  const multi = cs.length > 1;
+  if (mode === 'exact') {
+    if (wantM && !multi) return false;
+    if (want.size === 0) return wantC ? cs.length === 0 : multi;
+    return cs.length === want.size && cs.every((c) => want.has(c));
+  }
+  if (mode === 'atMost') {
+    if (wantM && !multi) return false;
+    if (cs.length === 0) return wantC || want.size > 0;
+    return want.size > 0 && cs.every((c) => want.has(c));
+  }
+  return cs.some((c) => want.has(c)) || (wantC && cs.length === 0) || (wantM && multi);
 }
 
 const COLOR_RANK = { W: 0, U: 1, B: 2, R: 3, G: 4, M: 5, C: 6, L: 7 };
@@ -48,18 +95,40 @@ TYPE_RANK.other = 99;
 
 export const SORTS = Object.freeze({
   number: { label: 'Sammlernummer', cmp: (a, b) => (a.set === b.set ? compareCollectorNumbers(a.cn, b.cn) : (a.released || '').localeCompare(b.released || '')) },
-  name: { label: 'Name', cmp: (a, b) => a.name.localeCompare(b.name, 'de') },
-  rarity: { label: 'Seltenheit', cmp: (a, b) => (RARITY_ORDER[a.rarity] ?? 9) - (RARITY_ORDER[b.rarity] ?? 9) },
+  name: { label: 'Name', cmp: (a, b, lang) => nameOf(a, lang).localeCompare(nameOf(b, lang), 'de') },
+  cmc: { label: 'Manawert', cmp: (a, b) => (a.cmc || 0) - (b.cmc || 0) },
   color: { label: 'Farbe', cmp: (a, b) => COLOR_RANK[colorCategory(a)] - COLOR_RANK[colorCategory(b)] },
   type: { label: 'Kartentyp', cmp: (a, b) => TYPE_RANK[typeCategory(a)] - TYPE_RANK[typeCategory(b)] },
-  cmc: { label: 'Manawert', cmp: (a, b) => (a.cmc || 0) - (b.cmc || 0) },
+  rarity: { label: 'Seltenheit', cmp: (a, b) => (RARITY_ORDER[a.rarity] ?? 9) - (RARITY_ORDER[b.rarity] ?? 9) },
   price: { label: 'Preis', cmp: (a, b) => (a.price ?? -1) - (b.price ?? -1) },
   released: { label: 'Erscheinungsdatum', cmp: (a, b) => (a.released || '').localeCompare(b.released || '') },
   sets: { label: 'Anzahl Sets', cmp: (a, b) => a.sets.length - b.sets.length },
 });
 
+function nameOf(g, lang) {
+  return lang ? localized(g.standard || g, lang).name : g.name;
+}
+
 export function defaultCriteria() {
-  return { status: 'all', colors: [], rarities: [], types: [], text: '', sort: 'number', dir: 'asc' };
+  return {
+    status: 'all', text: '', sort: 'number', dir: 'asc', lang: 'de',
+    colors: [], colorMode: 'any', cmc: [], types: [], rarities: [], keywords: [], sets: [],
+  };
+}
+
+/** Anzahl aktiver Zusatzfilter (für das Abzeichen am Filter-Knopf). */
+export function activeFilterCount(criteria) {
+  const c = { ...defaultCriteria(), ...criteria };
+  return ['colors', 'cmc', 'types', 'rarities', 'keywords', 'sets'].reduce((n, k) => n + (c[k].length ? 1 : 0), 0)
+    + (c.status !== 'all' ? 1 : 0);
+}
+
+/** Häufigkeit der Schlüsselwörter in einer Kartenliste (für die Auswahl im Filterblatt). */
+export function keywordStats(groups) {
+  const counts = new Map();
+  for (const g of groups) for (const k of g.keywords || []) counts.set(k, (counts.get(k) || 0) + 1);
+  return [...counts.entries()].map(([keyword, count]) => ({ keyword, count }))
+    .sort((a, b) => b.count - a.count || a.keyword.localeCompare(b.keyword));
 }
 
 /** Filtert und sortiert. Gibt eine neue Liste zurück. */
@@ -67,17 +136,24 @@ export function applyCriteria(groups, criteria, collection) {
   const c = { ...defaultCriteria(), ...criteria };
   const status = STATUS_FILTERS[c.status] || STATUS_FILTERS.all;
   const text = sanitizeSearch(c.text).toLowerCase();
-  const colors = new Set(c.colors);
   const rarities = new Set(c.rarities);
   const types = new Set(c.types);
+  const cmc = new Set(c.cmc);
+  const sets = new Set(c.sets);
+  const keywords = c.keywords;
 
   const out = groups.filter((g) => {
     if (!status.test(g, collection)) return false;
-    if (colors.size && !colors.has(colorCategory(g))) return false;
+    if (!matchesColors(g, c.colors, c.colorMode)) return false;
+    if (cmc.size && !cmc.has(cmcBucket(g.cmc))) return false;
     if (rarities.size && !rarities.has(g.rarity)) return false;
-    if (types.size && !types.has(typeCategory(g))) return false;
+    if (types.size && !typeCategories(g).some((t) => types.has(t))) return false;
+    if (keywords.length && !keywords.every((k) => (g.keywords || []).includes(k))) return false;
+    if (sets.size && !(g.sets || [g.set]).some((s) => sets.has(s))) return false;
     if (text) {
-      const hay = (g.name + '\n' + (g.typeLine || '') + '\n' + (g.standard.oracleText || '')).toLowerCase();
+      const s = g.standard || {};
+      const de = s.de || {};
+      const hay = [g.name, g.typeLine, s.oracleText, de.name, de.typeLine, de.text].filter(Boolean).join('\n').toLowerCase();
       if (!hay.includes(text)) return false;
     }
     return true;
@@ -85,6 +161,6 @@ export function applyCriteria(groups, criteria, collection) {
 
   const sort = SORTS[c.sort] || SORTS.number;
   const dir = c.dir === 'desc' ? -1 : 1;
-  out.sort((a, b) => dir * sort.cmp(a, b) || a.name.localeCompare(b.name, 'de') || compareCollectorNumbers(a.cn, b.cn));
+  out.sort((a, b) => dir * sort.cmp(a, b, c.lang) || nameOf(a, c.lang).localeCompare(nameOf(b, c.lang), 'de') || compareCollectorNumbers(a.cn, b.cn));
   return out;
 }

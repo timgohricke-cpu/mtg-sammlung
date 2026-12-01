@@ -25,7 +25,8 @@ export function mount(container, ctx, params) {
   const head = h('div', { class: 'set-head' });
   const gridHost = h('div');
   const reloadBtn = h('button', { class: 'btn btn-small', type: 'button', text: 'Neu laden' });
-  container.append(head, filterBar({ criteria, onChange: (c) => { criteria = c; remembered.set(code, c); renderGrid(); } }), gridHost,
+  const bar = filterBar({ criteria, onChange: (c) => { criteria = c; remembered.set(code, c); renderGrid(); } });
+  container.append(head, bar.el, gridHost,
     h('div', { class: 'center' }, reloadBtn));
 
   function renderHead() {
@@ -39,7 +40,7 @@ export function mount(container, ctx, params) {
 
   function renderGrid() {
     if (grid) grid.destroy();
-    const list = applyCriteria(groups, criteria, repo.collection);
+    const list = applyCriteria(groups, { ...criteria, lang: repo.settings.cardLanguage }, repo.collection);
     grid = cardGrid({
       groups: list,
       stateOf: (g) => tileState(g, repo.collection, repo.settings, code),
@@ -56,6 +57,7 @@ export function mount(container, ctx, params) {
         onProgress: ({ loaded, total }) => { const p = gridHost.querySelector('.loading'); if (p) p.textContent = `Lade Karten… ${loaded}/${total}`; },
       });
       groups = buildGroups(prints, 'set');
+      bar.setGroups(groups);
       renderHead();
       renderGrid();
     } catch (err) {
@@ -68,7 +70,7 @@ export function mount(container, ctx, params) {
   reloadBtn.addEventListener('click', () => load(true).then(() => toast('Set aktualisiert')));
   const offs = [
     bus.on('collection', (identity) => { if (!grid) return; renderHead(); grid.update(identity); }),
-    bus.on('settings', () => grid && grid.update(null)),
+    bus.on('settings', () => grid && renderGrid()),
   ];
   load();
   return () => { abort.abort(); offs.forEach((f) => f()); if (grid) grid.destroy(); };
