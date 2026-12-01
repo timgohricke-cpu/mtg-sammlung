@@ -2822,6 +2822,9 @@ describe('Konfiguration und Auslieferung', () => {
     ];
     for (const f of files) assert.ok(sw.includes(`'./${f}'`), `${f} fehlt in sw.js`);
     assert.ok(sw.includes(`const VERSION = '${config.APP_VERSION}'`), 'SW-Version = App-Version');
+    assert.match(sw, /cache: 'reload'/, 'Installation umgeht den HTTP-Cache');
+    assert.doesNotMatch(sw, /\bcaches\.match\(/, 'nie versionsübergreifend aus allen Caches lesen');
+    assert.match(sw, /new URL\('\.\/data\/'/, 'Kartenpaket wird nicht im SW-Cache gespeichert');
   });
 
   test('kein innerHTML, eval oder new Function im App-Code', async () => {

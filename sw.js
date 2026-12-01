@@ -1,7 +1,7 @@
 // Service Worker: macht die App offline-fähig. Speichert NUR die eigenen App-Dateien.
 // API-Daten liegen in IndexedDB; Bilder nutzt der normale Browser-Cache (keine undurchsichtigen Antworten im SW-Cache).
 // Bei jeder Änderung an App-Dateien VERSION erhöhen – dann wird der alte Cache gelöscht und ein Update angeboten.
-const VERSION = '3.0.0';
+const VERSION = '3.0.1';
 const CACHE = `mtg-sammlung-shell-${VERSION}`;
 
 const SHELL = [
@@ -57,7 +57,8 @@ const SHELL = [
 ];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)));
+  // cache: 'reload' – immer frisch vom Server, nie eine veraltete Kopie aus dem HTTP-Cache übernehmen
+  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' })))));
 });
 
 self.addEventListener('activate', (event) => {
@@ -83,16 +84,17 @@ self.addEventListener('fetch', (event) => {
   if (url.pathname.startsWith(new URL('./data/', self.registration.scope).pathname)) return;
 
   if (req.mode === 'navigate') {
-    event.respondWith(fetch(req).catch(() => caches.match('./index.html')));
+    event.respondWith(fetch(req).catch(() => caches.open(CACHE).then((c) => c.match('./index.html'))));
     return;
   }
   event.respondWith((async () => {
-    const cached = await caches.match(req, { ignoreSearch: true });
+    const cache = await caches.open(CACHE); // nur der Cache DIESER Version
+    const cached = await cache.match(req, { ignoreSearch: true });
     if (cached) return cached;
     const res = await fetch(req);
     if (res.ok && res.type === 'basic') {
       const copy = res.clone();
-      caches.open(CACHE).then((c) => c.put(req, copy));
+      cache.put(req, copy);
     }
     return res;
   })());
