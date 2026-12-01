@@ -172,12 +172,23 @@ async function main() {
     const bulk = await getJson('https://api.scryfall.com/bulk-data');
     const list = Array.isArray(bulk.data) ? bulk.data : [];
     console.log('Massendaten bei Scryfall:', list.map((b) => `${b.type} → ${b.download_uri} (${Math.round((b.size || 0) / 1048576)} MB)`).join(' | '));
-    const all = list.find((b) => b.type === 'all_cards');
-    if (!all || !/^https:\/\/([a-z0-9-]+\.)*scryfall\.(io|com)\//.test(String(all.download_uri))) throw new Error('all_cards nicht gefunden');
+    let all = list.find((b) => b.type === 'all_cards');
+    if (all) console.log('all_cards-Eintrag:', JSON.stringify(all).slice(0, 800));
+    // Falls der Listeneintrag keinen Download-Link enthält: Detailseite des Eintrags abrufen.
+    if (all && !all.download_uri && /^https:\/\/api\.scryfall\.com\//.test(String(all.uri))) {
+      all = { ...all, ...(await getJson(all.uri)) };
+      console.log('all_cards-Details:', JSON.stringify(all).slice(0, 800));
+    }
+    const link = all && (all.download_uri || all.download_url || Object.values(all).find((v) => typeof v === 'string' && /^https:\/\/[^\s]*scryfall\.(io|com)\/[^\s]*\.json(\.gz)?$/.test(v)));
+    if (!link || !/^https:\/\/([a-z0-9-]+\.)*scryfall\.(io|com)\//.test(String(link))) throw new Error('all_cards nicht gefunden');
+    all.download_uri = link;
     console.log(`Lade ${all.download_uri} (${Math.round(all.size / 1048576)} MB, Stand ${all.updated_at})`);
     const res = await fetch(all.download_uri, { headers: { 'User-Agent': UA } });
     if (!res.ok || !res.body) throw new Error('Download fehlgeschlagen: ' + res.status);
-    chunks = decodeStream(res.body);
+    let body = res.body;
+    // .json.gz ohne Content-Encoding: selbst entpacken
+    if (/\.gz$/.test(all.download_uri) && !/gzip/.test(res.headers.get('content-encoding') || '')) body = body.pipeThrough(new DecompressionStream('gzip'));
+    chunks = decodeStream(body);
   }
   const pkg = await buildPackage(parsedCards(chunks), rawSets);
   const manifest = writePackage(out, pkg);
