@@ -12,6 +12,7 @@ export const STORES = Object.freeze({
   collection: { keyPath: 'id', indexes: { identity: 'identity' } },
   packs: { keyPath: 'pid', autoIncrement: true },
   decks: { keyPath: 'id' },
+  expenses: { keyPath: 'id', indexes: { date: 'date' } },
 });
 
 /** Welche Stores mit welcher Datenbankversion dazugekommen sind. */
@@ -19,6 +20,7 @@ const STORES_BY_VERSION = {
   1: ['meta', 'sets', 'cards', 'setStatus', 'identities', 'collection', 'packs'],
   2: ['decks'],
   3: ['oracle'],
+  4: ['expenses'],
 };
 /** Stores früherer Versionen (nur noch für die Migration nötig). */
 const LEGACY_STORES = { identities: { keyPath: 'identity' } };
@@ -46,6 +48,7 @@ export const DB_MIGRATIONS = [
     tx.objectStore('cards').clear();
     tx.objectStore('setStatus').clear();
   },
+  (db) => createStores(db, STORES_BY_VERSION[4]), // 3.3: Ausgaben
 ];
 
 const req = (r) => new Promise((resolve, reject) => { r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error); });

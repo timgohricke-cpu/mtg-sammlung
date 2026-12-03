@@ -27,6 +27,7 @@ import * as game from '../src/core/game.js';
 import { OPPONENTS, opponentLibrary } from '../src/core/opponents.js';
 import * as codec from '../src/core/codec.js';
 import * as basics from '../src/core/basics.js';
+import * as expenses from '../src/core/expenses.js';
 import { mergeCollections } from '../src/core/collection.js';
 import { parseShare, buildShare } from '../src/core/schema.js';
 import { createPackageClient, PackageError } from '../src/data/package.js';
@@ -808,7 +809,7 @@ for (const [name, factory] of [
 }
 
 test('Speicher: alle Stores sind definiert und Memory meldet unbekannte Stores', async () => {
-  assert.deepEqual(Object.keys(STORES).sort(), ['cards', 'collection', 'decks', 'meta', 'oracle', 'packs', 'setStatus', 'sets']);
+  assert.deepEqual(Object.keys(STORES).sort(), ['cards', 'collection', 'decks', 'expenses', 'meta', 'oracle', 'packs', 'setStatus', 'sets']);
   await assert.rejects(new MemoryAdapter().get('gibtsnicht', 1), /Unbekannter Store/);
   await assert.rejects(IndexedDbAdapter.open(null), /nicht verfügbar/);
 });
@@ -2227,7 +2228,7 @@ describe('Repository 2.0', () => {
     const a = await makeRepo();
     await a.repo.saveDeck(decks.newDeck({ name: 'Mein Deck', id: 'd-backup1', format: 'modern' }));
     const json = await a.repo.exportJson();
-    assert.equal(JSON.parse(json).schema, 2);
+    assert.equal(JSON.parse(json).schema, config.EXPORT_SCHEMA_VERSION);
     const b = await makeRepo();
     await b.repo.saveDeck(decks.newDeck({ name: 'Alt', id: 'd-oldone1' }));
     await b.repo.importJson(json, 'merge');
@@ -2270,6 +2271,7 @@ test('IndexedDB: Upgrade von Version 1 auf 3 behält Sammlung, legt Decks/Oracle
   assert.equal(await db.count('cards'), 0, 'alter, großer Karten-Cache verworfen');
   assert.equal(db.db.objectStoreNames.contains('identities'), false);
   assert.equal(db.db.objectStoreNames.contains('oracle'), true);
+  assert.equal(db.db.objectStoreNames.contains('expenses'), true, 'Ausgaben-Store (v4)');
   assert.equal(db.db.version, config.DB_VERSION);
 });
 
@@ -3014,6 +3016,173 @@ describe('Werte und Gesamtfortschritt', () => {
     assert.deepEqual(t.Forest, { generic: 10, prints: 3, total: 13 });
     assert.deepEqual(t.Island, { generic: 0, prints: 0, total: 0 });
     assert.equal(repo.ownedCopies(slim(5).identity), 13, 'Deckbau zählt beides');
+  });
+});
+
+describe('Ausgaben', () => {
+  test('parseEuro: deutsche und englische Schreibweise, Tausenderpunkte, Unsinn', () => {
+    assert.equal(expenses.parseEuro('4,99'), 499);
+    assert.equal(expenses.parseEuro('4.99 €'), 499);
+    assert.equal(expenses.parseEuro('1.234,56'), 123456);
+    assert.equal(expenses.parseEuro('12'), 1200);
+    assert.equal(expenses.parseEuro(' 0,5 '), 50);
+    assert.equal(expenses.parseEuro(7.5), 750);
+    for (const bad of ['', 'abc', '-3', '1,999', '1e5', '200000', null]) assert.equal(expenses.parseEuro(bad), null, String(bad));
+  });
+
+  test('sanitizeExpense und summarizeExpenses', () => {
+    assert.equal(expenses.sanitizeExpense({ id: 'kaputt', date: '2026-12-01', cents: 5 }), null);
+    assert.equal(expenses.sanitizeExpense({ id: 'x-abcdef1', date: 'gestern', cents: 5 }), null);
+    assert.equal(expenses.sanitizeExpense({ id: 'x-abcdef1', date: '2026-12-01', cents: 4.5 }), null, 'nur ganze Cent');
+    const e = expenses.sanitizeExpense({ id: 'x-abcdef1', date: '2026-12-01', cents: 499, category: 'hack', qty: 5000, set: '../x', note: 'Laden\u0000 <b>' + 'x'.repeat(200) });
+    assert.deepEqual([e.category, e.qty, e.set, e.note.length], ['other', 999, null, 80]);
+    const sum = expenses.summarizeExpenses([
+      { date: '2026-11-03', cents: 1000, category: 'booster', qty: 2, set: 'aaa' },
+      { date: '2026-12-01', cents: 499, category: 'single', qty: 1, set: null },
+      { date: '2026-12-02', cents: 500, category: 'booster', qty: 1, set: 'aaa' },
+    ]);
+    assert.deepEqual([sum.total, sum.count, sum.boosters], [1999, 3, 3]);
+    assert.deepEqual(sum.byMonth, { '2026-11': 1000, '2026-12': 999 });
+    assert.deepEqual(sum.byCategory, { booster: 1500, single: 499 });
+    assert.deepEqual(sum.bySet, { aaa: 1500 });
+  });
+
+  test('Repository: speichern, auflisten, letzter Boosterpreis, löschen, Backup, Migration', async () => {
+    const { repo, tick } = await makeRepo();
+    await assert.rejects(repo.saveExpense({ id: 'x', date: '2026-12-01', cents: 1 }), /Ungültige Ausgabe/);
+    await repo.saveExpense({ id: 'x-one12345', date: '2026-11-30', cents: 450, category: 'booster', qty: 1, set: 'aaa' });
+    tick(1000);
+    await repo.saveExpense({ id: 'x-two12345', date: '2026-12-01', cents: 2000, category: 'booster', qty: 4, set: 'aaa' });
+    tick(1000);
+    await repo.saveExpense({ id: 'x-thr12345', date: '2026-12-01', cents: 999, category: 'single', note: 'Blitzschlag' });
+    assert.deepEqual((await repo.listExpenses()).map((e) => e.id), ['x-thr12345', 'x-two12345', 'x-one12345']);
+    assert.equal(await repo.lastBoosterPrice('aaa'), 500, 'pro Booster');
+    assert.equal(await repo.lastBoosterPrice('bbb'), null);
+    assert.equal((await repo.expenseSummary()).total, 3449);
+    const json = await repo.exportJson();
+    assert.equal(JSON.parse(json).data.expenses.length, 3);
+    const b = await makeRepo();
+    await b.repo.importJson(json);
+    assert.equal((await b.repo.listExpenses()).length, 3);
+    await b.repo.deleteExpense('x-one12345');
+    assert.equal((await b.repo.expenseSummary()).total, 2999);
+    await b.repo.importJson(json, 'replace');
+    assert.equal((await b.repo.listExpenses()).length, 3);
+    await b.repo.wipeAll();
+    assert.equal((await b.repo.listExpenses()).length, 0);
+    const v2 = { app: 'mtg-sammlung', schema: 2, data: { entries: [], packs: [], settings: {}, decks: [] } };
+    v2.checksum = await sec.sha256Hex(JSON.stringify(v2.data));
+    const res = await parseImport(JSON.stringify(v2));
+    assert.equal(res.ok, true);
+    assert.deepEqual(res.data.expenses, []);
+  });
+});
+
+describe('Oberfläche: Ausgaben', () => {
+  let dom;
+  const wait = (ms = 50) => new Promise((r) => setTimeout(r, ms));
+  before(() => {
+    dom = new JSDOM('<!DOCTYPE html><html><body><div id="app"></div></body></html>', { url: 'https://localhost/#/sets', virtualConsole: new VirtualConsole(), pretendToBeVisual: true });
+    for (const k of ['window', 'document', 'Node', 'HTMLElement', 'Event', 'KeyboardEvent', 'MouseEvent', 'getComputedStyle']) globalThis[k] = k === 'window' ? dom.window : dom.window[k];
+    dom.window.scrollTo = () => {};
+  });
+
+  test('Booster mit Preis, Kauf aus dem Kartenblatt, Ausgaben-Seite mit Summe, Bilanz, Bearbeiten, Löschen', async () => {
+    const { repo } = await makeRepo();
+    await repo.refreshSets();
+    const a = await repo.getSetPrints('aaa');
+    await repo.setCount(a.find((p) => p.cn === '301'), 'foil', 1); // Wert 12,00 €
+    const app = await import('../src/ui/app.js');
+    const root = document.getElementById('app');
+    app.createApp({ root, repo, win: dom.window, installer: { available: false, installed: true, isAndroid: false, onChange() {} } });
+    await wait(100);
+    assert.match(root.querySelector('.overview-spent').textContent, /Ausgegeben: 0,00\s€/);
+    // Booster öffnen mit Preis
+    dom.window.location.hash = '#/pack';
+    await wait(100);
+    const select = root.querySelector('select');
+    select.value = 'aaa'; select.dispatchEvent(new Event('change'));
+    await wait(80);
+    const input = root.querySelector('input[type=search]');
+    input.value = '3'; input.dispatchEvent(new Event('input'));
+    root.querySelector('.result').click();
+    await wait(40);
+    const price = root.querySelector('input[aria-label="Preis dieses Boosters in Euro"]');
+    price.value = 'abc';
+    [...root.querySelectorAll('button')].find((b) => b.textContent === 'Booster fertig').click();
+    await wait(40);
+    assert.equal((await repo.listExpenses()).length, 0, 'ungültiger Preis wird nicht gespeichert');
+    price.value = '4,49';
+    [...root.querySelectorAll('button')].find((b) => b.textContent === 'Booster fertig').click();
+    await wait(60);
+    let list = await repo.listExpenses();
+    assert.deepEqual([list[0].cents, list[0].category, list[0].set], [449, 'booster', 'aaa']);
+    // Neuer Booster: Preis vorausgefüllt
+    select.value = 'bbb'; select.dispatchEvent(new Event('change'));
+    await wait(40);
+    select.value = 'aaa'; select.dispatchEvent(new Event('change'));
+    await wait(60);
+    assert.equal(root.querySelector('input[aria-label="Preis dieses Boosters in Euro"]').value, '4,49');
+    // Kauf aus dem Kartenblatt
+    dom.window.location.hash = '#/set/aaa';
+    await wait(120);
+    root.querySelector('.tile[aria-label^="Blitzschlag"]').click();
+    await wait(60);
+    [...document.querySelectorAll('.panel-sheet button')].find((b) => /Kauf eintragen/.test(b.textContent)).click();
+    await wait(30);
+    const dlg = document.querySelector('.panel-dialog');
+    assert.equal(dlg.querySelector('select[aria-label="Art"]').value, 'single');
+    assert.equal(dlg.querySelector('input[aria-label="Notiz"]').value, 'Blitzschlag');
+    dlg.querySelector('input[aria-label="Betrag in Euro"]').value = '7,50';
+    [...dlg.querySelectorAll('button')].find((b) => b.textContent === 'Eintragen').click();
+    await wait(60);
+    list = await repo.listExpenses();
+    assert.equal(list.length, 2);
+    document.querySelector('.panel-sheet [aria-label="Schließen"]').click();
+    // Ausgaben-Seite
+    dom.window.location.hash = '#/ausgaben';
+    await wait(120);
+    const top = root.querySelector('.overview');
+    assert.match(top.textContent, /Insgesamt ausgegeben11,99\s€/);
+    assert.match(top.textContent, /1 Booster/);
+    assert.match(top.textContent, /Sammlungswert: 15,00\s€ · \+3,01\s€ mehr wert als ausgegeben/);
+    assert.match(root.querySelector('.card-section').textContent, /Einzelkarte/);
+    assert.equal(root.querySelectorAll('.expense-row').length, 2);
+    // Neue Ausgabe über den Knopf oben rechts
+    root.querySelector('.app-header .btn-primary').click();
+    await wait(30);
+    const d2 = document.querySelector('.panel-dialog');
+    d2.querySelector('input[aria-label="Betrag in Euro"]').value = '';
+    [...d2.querySelectorAll('button')].find((b) => b.textContent === 'Eintragen').click();
+    await wait(20);
+    assert.match(d2.querySelector('.error').textContent, /gültigen Betrag/);
+    d2.querySelector('input[aria-label="Betrag in Euro"]').value = '100';
+    d2.querySelector('select[aria-label="Art"]').value = 'display';
+    [...d2.querySelectorAll('button')].find((b) => b.textContent === 'Eintragen').click();
+    await wait(80);
+    assert.match(root.querySelector('.overview').textContent, /111,99\s€/);
+    assert.match(root.querySelector('.overview').textContent, /weniger wert als ausgegeben/);
+    // Bearbeiten
+    root.querySelector('.expense-row [aria-label="Bearbeiten"]').click();
+    await wait(30);
+    const d3 = document.querySelector('.panel-dialog');
+    assert.match(d3.querySelector('.dialog-title').textContent, /bearbeiten/);
+    d3.querySelector('input[aria-label="Betrag in Euro"]').value = '90';
+    [...d3.querySelectorAll('button')].find((b) => b.textContent === 'Speichern').click();
+    await wait(80);
+    assert.equal((await repo.listExpenses()).length, 3, 'bearbeitet, nicht doppelt');
+    // Löschen
+    root.querySelector('.expense-row [aria-label="Löschen"]').click();
+    await wait(20);
+    document.querySelector('.panel-dialog .btn-danger').click();
+    await wait(80);
+    assert.equal((await repo.listExpenses()).length, 2);
+    assert.doesNotMatch(root.textContent, /null|undefined|NaN/);
+    // Übersicht in den Sets zeigt Ausgaben und Bilanz
+    dom.window.location.hash = '#/sets';
+    await wait(120);
+    assert.match(root.querySelector('.overview-spent').textContent, /Ausgegeben: .*€.*Bilanz/);
+    assert.equal(root.querySelector('.overview-spent').getAttribute('href'), '#/ausgaben');
   });
 });
 

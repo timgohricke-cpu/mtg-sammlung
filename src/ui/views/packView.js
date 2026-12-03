@@ -3,6 +3,8 @@ import { h, clear, fill } from '../dom.js';
 import { sanitizeSearch } from '../../core/security.js';
 import { compareCollectorNumbers, FINISH_LABEL } from '../../core/variants.js';
 import { displayName, smallImage } from '../../core/i18n.js';
+import { parseEuro, newExpenseId } from '../../core/expenses.js';
+import { localDate } from '../../data/repository.js';
 
 const PACK_SET_TYPES = new Set(['expansion', 'core', 'masters', 'draft_innovation', 'funny']);
 let lastSet = null;
@@ -36,6 +38,7 @@ export function mount(container, ctx) {
   const results = h('div', { class: 'results' });
   const packList = h('ol', { class: 'pack-list' });
   const doneBtn = h('button', { class: 'btn btn-primary', type: 'button', text: 'Booster fertig', disabled: true });
+  const price = h('input', { class: 'input input-narrow', type: 'text', inputmode: 'decimal', placeholder: '0,00', autocomplete: 'off', 'aria-label': 'Preis dieses Boosters in Euro' });
 
   container.append(
     today,
@@ -44,7 +47,8 @@ export function mount(container, ctx) {
     results,
     h('h3', { text: 'Dieser Booster' }),
     packList,
-    h('div', { class: 'row' }, doneBtn),
+    h('div', { class: 'row wrap' }, h('label', { class: 'row' }, h('span', { text: 'Preis (€, optional):' }), price), doneBtn),
+    h('p', { class: 'muted small', text: 'Mit Preis wird der Booster automatisch bei den Ausgaben eingetragen.' }),
   );
 
   async function renderToday() {
@@ -56,7 +60,13 @@ export function mount(container, ctx) {
       n >= goal ? h('p', { class: 'warn', text: 'Tagesziel erreicht – lieber langsam eine gute Basis aufbauen 😉' }) : null);
   }
 
+  async function prefillPrice() {
+    const last = code ? await repo.lastBoosterPrice(code) : null;
+    price.value = last ? (last / 100).toFixed(2).replace('.', ',') : '';
+  }
+
   async function loadSet() {
+    prefillPrice();
     if (!code) { fill(results, h('p', { class: 'muted', text: 'Keine Sets verfügbar – bitte zuerst die Set-Liste laden.' })); return; }
     lastSet = code;
     fill(results, h('p', { class: 'loading', text: 'Lade Set…' }));
@@ -114,8 +124,13 @@ export function mount(container, ctx) {
     renderResults();
   });
   doneBtn.addEventListener('click', async () => {
+    const cents = price.value.trim() ? parseEuro(price.value) : null;
+    if (price.value.trim() && cents === null) { toast('Bitte einen gültigen Preis eingeben, z. B. 4,99', { type: 'error' }); price.focus(); return; }
     await repo.addPack({ set: code, cards: current.map((c) => c.print.id) });
-    toast(`Booster mit ${current.length} Karten gespeichert`);
+    if (cents !== null) {
+      await repo.saveExpense({ id: newExpenseId(), date: localDate(new Date(repo.now())), cents, category: 'booster', qty: 1, set: code, note: `${current.length} Karten erfasst` });
+    }
+    toast(`Booster mit ${current.length} Karten gespeichert${cents !== null ? ` · ${(cents / 100).toFixed(2).replace('.', ',')} € bei den Ausgaben eingetragen` : ''}`);
     current = [];
     renderPack();
     renderToday();

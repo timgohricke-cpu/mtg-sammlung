@@ -10,6 +10,7 @@ import { isSetCode, isUuid } from '../core/security.js';
 import { printScore, standardFinish } from '../core/variants.js';
 import { createBus } from '../core/events.js';
 import { sanitizeDeck } from '../core/decks.js';
+import { sanitizeExpense, summarizeExpenses } from '../core/expenses.js';
 import { FORMATS, DIGITAL_FORMATS } from '../core/formats.js';
 import { encodeOracle, decodeOracle, encodePrint, decodePrint, oracleToSummary, LEG_ORDER } from '../core/codec.js';
 import { validSet } from '../core/model.js';
@@ -672,6 +673,35 @@ export class Repository {
     return [...byName.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([n, c]) => `${c} ${n}`).join('\n') + '\n';
   }
 
+  // ---------- Ausgaben ----------
+  async listExpenses() {
+    return (await this.storage.getAll('expenses')).map(sanitizeExpense).filter(Boolean)
+      .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt);
+  }
+
+  async saveExpense(expense) {
+    const clean = sanitizeExpense({ createdAt: this.now(), ...expense });
+    if (!clean) throw new Error('Ungültige Ausgabe');
+    await this.storage.put('expenses', clean);
+    this.bus.emit('expenses', clean.id);
+    return clean;
+  }
+
+  async deleteExpense(id) {
+    await this.storage.delete('expenses', id);
+    this.bus.emit('expenses', id);
+  }
+
+  async expenseSummary() {
+    return summarizeExpenses(await this.listExpenses());
+  }
+
+  /** Zuletzt bezahlter Boosterpreis für ein Set (zum Vorausfüllen). */
+  async lastBoosterPrice(set) {
+    const hit = (await this.listExpenses()).find((e) => e.category === 'booster' && e.set === set && e.qty > 0);
+    return hit ? Math.round(hit.cents / hit.qty) : null;
+  }
+
   // ---------- Decks ----------
   async listDecks() {
     return (await this.storage.getAll('decks')).sort((a, b) => b.updatedAt - a.updatedAt);
@@ -816,7 +846,8 @@ export class Repository {
   async exportJson() {
     const packs = (await this.storage.getAll('packs')).map(({ pid, ...rest }) => rest);
     const decks = await this.storage.getAll('decks');
-    const doc = await buildExport({ entries: this.collection.toArray(), packs, settings: this.settings, decks, basics: this.basics }, new Date(this.now()));
+    const expenses = await this.storage.getAll('expenses');
+    const doc = await buildExport({ entries: this.collection.toArray(), packs, settings: this.settings, decks, basics: this.basics, expenses }, new Date(this.now()));
     return JSON.stringify(doc, null, 1);
   }
 
@@ -824,11 +855,12 @@ export class Repository {
   async importJson(text, mode = 'merge') {
     const result = await parseImport(text);
     if (!result.ok) return result;
-    const { entries, packs, settings, decks = [], basics = {} } = result.data;
+    const { entries, packs, settings, decks = [], basics = {}, expenses = [] } = result.data;
     if (mode === 'replace') {
       await this.storage.clear('collection');
       await this.storage.clear('packs');
       await this.storage.clear('decks');
+      await this.storage.clear('expenses');
       this.collection = new Collection();
     }
     const merged = [];
@@ -846,6 +878,8 @@ export class Repository {
     await this.storage.putMany('collection', merged);
     await this.storage.putMany('packs', packs);
     await this.storage.putMany('decks', decks);
+    await this.storage.putMany('expenses', expenses);
+    if (expenses.length) this.bus.emit('expenses', null);
     if (Object.keys(basics).length) {
       this.basics = mode === 'replace' ? basics : sanitizeBasicCounts(Object.fromEntries(BASIC_LANDS.map((b) => [b.key, Math.max(this.basics[b.key] || 0, basics[b.key] || 0)])));
       await this.storage.put('meta', { key: 'basics', value: this.basics });
@@ -875,6 +909,7 @@ export class Repository {
     await this.storage.clear('collection');
     await this.storage.clear('packs');
     await this.storage.clear('decks');
+    await this.storage.clear('expenses');
     await this.storage.clear('meta');
     this.collection = new Collection();
     this.settings = { ...DEFAULT_SETTINGS };

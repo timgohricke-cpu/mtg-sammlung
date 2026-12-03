@@ -5,6 +5,7 @@ import { listVariants } from '../../core/variants.js';
 import { localized, keywordLabel } from '../../core/i18n.js';
 import { manaCost } from './symbols.js';
 import { BASIC_LANDS, MAX_BASICS } from '../../core/basics.js';
+import { openExpenseDialog } from './expenseDialog.js';
 import { clampInt } from '../../core/security.js';
 
 function mergePrints(...lists) {
@@ -83,6 +84,7 @@ export function openCardSheet(ctx, { group, contextSet = null }) {
         basicBox,
         sections,
         h('div', { class: 'sheet-actions' }, loadAllBtn,
+          h('button', { class: 'btn', type: 'button', text: '💶 Kauf eintragen', on: { click: () => openExpenseDialog(ctx, { category: 'single', set: contextSet || std.set, note: L.name, cents: selected ? Math.round(((selected.finish === 'nonfoil' ? selected.print.prices.eur : selected.finish === 'foil' ? selected.print.prices.eurFoil : selected.print.prices.eurEtched) || 0) * 100) || undefined : undefined }) } }),
           std.scryfallUri ? h('a', { class: 'btn btn-link', href: std.scryfallUri, text: 'Auf Scryfall ansehen' }) : null),
       ]);
 

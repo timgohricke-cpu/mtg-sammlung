@@ -10,6 +10,7 @@ import * as settingsView from './views/settingsView.js';
 import * as decksView from './views/decksView.js';
 import * as deckView from './views/deckView.js';
 import * as playView from './views/playView.js';
+import * as expensesView from './views/expensesView.js';
 import { createInstaller } from './install.js';
 
 const routes = [];
@@ -25,6 +26,7 @@ registerRoute({ pattern: /^#\/cards$/, view: cardsView, nav: 'cards' });
 registerRoute({ pattern: /^#\/pack$/, view: packView, nav: 'pack' });
 registerRoute({ pattern: /^#\/settings$/, view: settingsView, nav: 'settings' });
 registerRoute({ pattern: /^#\/decks$/, view: decksView, nav: 'decks' });
+registerRoute({ pattern: /^#\/ausgaben$/, view: expensesView, nav: 'sets' });
 registerRoute({ pattern: /^#\/deck\/(?<id>d-[0-9a-z-]{6,40})$/, view: deckView, nav: 'decks' });
 registerRoute({ pattern: /^#\/play\/(?<id>d-[0-9a-z-]{6,40})$/, view: playView, nav: 'decks' });
 

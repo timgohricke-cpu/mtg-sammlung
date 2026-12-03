@@ -1,11 +1,11 @@
 // Zentrale Konfiguration. Alles, was sich zwischen Versionen ändern kann, steht hier.
 // Änderungen an Allowlists müssen auch in index.html (Content-Security-Policy) und sw.js nachgezogen werden.
 
-export const APP_VERSION = '3.2.0';
+export const APP_VERSION = '3.3.0';
 
 /** Version des lokalen Datenbank-Schemas (IndexedDB). Bei Änderung Migration in data/storage.js ergänzen. */
 export const DB_NAME = 'mtg-sammlung';
-export const DB_VERSION = 3;
+export const DB_VERSION = 4;
 
 /**
  * Version der zwischengespeicherten Kartendaten. Erhöhen, wenn neue Felder aus Scryfall gebraucht werden:
@@ -16,7 +16,7 @@ export const DB_VERSION = 3;
 export const CARD_DATA_VERSION = 4;
 
 /** Version des Export-/Backup-Formats. Bei Änderung Migration in core/schema.js ergänzen. */
-export const EXPORT_SCHEMA_VERSION = 2;
+export const EXPORT_SCHEMA_VERSION = 3;
 
 export const API_BASE = 'https://api.scryfall.com';
 

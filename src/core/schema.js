@@ -4,6 +4,7 @@ import { safeJsonParse, isUuid, isSetCode, clampInt, safeText, sha256Hex, safeIm
 import { FINISHES } from './variants.js';
 import { sanitizeDeck } from './decks.js';
 import { sanitizeBasicCounts } from './basics.js';
+import { sanitizeExpense } from './expenses.js';
 
 const APP_ID = 'mtg-sammlung';
 
@@ -24,10 +25,12 @@ export const MIGRATIONS = {
   },
   // v1 → v2 (App 2.0): Decks kommen hinzu.
   1: (doc) => ({ ...doc, schema: 2, data: { ...(doc.data || {}), decks: [] } }),
+  // v2 → v3 (App 3.3): Ausgaben kommen hinzu.
+  2: (doc) => ({ ...doc, schema: 3, data: { ...(doc.data || {}), expenses: [] } }),
 };
 
-export async function buildExport({ entries, packs, settings, decks = [], basics = {} }, now = new Date()) {
-  const data = { entries, packs, settings, decks, basics };
+export async function buildExport({ entries, packs, settings, decks = [], basics = {}, expenses = [] }, now = new Date()) {
+  const data = { entries, packs, settings, decks, basics, expenses };
   const checksum = await sha256Hex(JSON.stringify(data));
   return { app: APP_ID, schema: EXPORT_SCHEMA_VERSION, exportedAt: now.toISOString(), checksum, data };
 }
@@ -128,7 +131,8 @@ export async function parseImport(text) {
   const decks = (Array.isArray(d.decks) ? d.decks.slice(0, 500) : []).map(sanitizeDeck).filter(Boolean);
   if (skipped) errors.push(`${skipped} ungültige Einträge übersprungen`);
   const basics = sanitizeBasicCounts(d.basics);
-  return { ok: true, data: { entries, packs, settings, decks, basics }, errors, skipped };
+  const expenses = (Array.isArray(d.expenses) ? d.expenses.slice(0, 20000) : []).map(sanitizeExpense).filter(Boolean);
+  return { ok: true, data: { entries, packs, settings, decks, basics, expenses }, errors, skipped };
 }
 
 // ---------------- Sammlung teilen / verbinden ----------------

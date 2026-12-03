@@ -1,5 +1,14 @@
 # Änderungen
 
+## 3.3.0 – 2026-12-03
+- **Ausgaben tracken:** Käufe eintragen (Booster, Display/Box, Einzelkarte, Fertigdeck/Bundle, Zubehör, Sonstiges) mit Betrag, Anzahl, Datum, optional Set und Notiz; bearbeiten und löschen.
+- Ausgaben-Seite: Gesamtsumme, Anzahl Booster mit Durchschnittspreis, Aufteilung nach Art, Liste nach Monaten, Vergleich mit dem Sammlungswert (Bilanz).
+- In „Sets“ steht unter dem Sammlungswert „Ausgegeben: … · Bilanz …“ (antippen öffnet die Ausgaben).
+- Booster öffnen: Preis eintragen → automatisch als Ausgabe gespeichert, der letzte Preis je Set wird vorgeschlagen.
+- Kartenblatt: „Kauf eintragen“ für Einzelkarten (Preis der gewählten Variante wird vorgeschlagen).
+- Ausgaben sind in der Sicherung enthalten (Backup-Format 3, alte Sicherungen werden übernommen); Datenbank-Version 4.
+- 188 Tests
+
 ## 3.2.0 – 2026-12-01
 - **Gesamtübersicht ganz oben in „Sets“:** Wert der Sammlung in Euro und ein Balken, wie viele aller Magic-Karten man schon hat („x von y Magic-Karten“).
 - **Set-Wert:** neben jedem Set (Liste und Set-Ansicht) steht, was die eingetragenen Karten dieses Sets wert sind (Scryfall/Cardmarket-Preise; Holo- und Etched-Preise getrennt).

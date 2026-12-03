@@ -5,6 +5,7 @@ import { progressBar } from '../components/overlay.js';
 import { installBanner } from '../components/installBanner.js';
 import { startPackageDownload } from '../components/packageLoader.js';
 import { basicsPanel } from '../components/basicsPanel.js';
+import { centsToEuro } from '../../core/expenses.js';
 import { sanitizeSearch, safeImageUrl } from '../../core/security.js';
 import { SET_TYPE_LABEL } from '../../config.js';
 
@@ -24,6 +25,7 @@ export function mount(container, ctx) {
   const overview = h('section', { class: 'overview', 'aria-label': 'Sammlungsübersicht' });
   let value = null;
   let overall = null;
+  let spent = null;
   const list = h('div', { class: 'set-list', role: 'list' });
 
   container.append(
@@ -110,6 +112,10 @@ export function mount(container, ctx) {
       overall ? progressBar(overall.percent, `Alle Magic-Karten: ${overall.owned} von ${overall.total}`) : null,
       h('p', { class: 'overview-count' },
         overall ? h('span', { text: `${overall.owned.toLocaleString('de-DE')} von ${overall.total.toLocaleString('de-DE')} Magic-Karten · ${String(overall.percent).replace('.', ',')} %` }) : h('span', { class: 'muted', text: 'Karten werden gezählt…' })),
+      h('a', { class: 'overview-spent', href: '#/ausgaben' },
+        h('span', { text: 'Ausgegeben: ' }), h('strong', { text: spent ? formatEuro(centsToEuro(spent.total)) : '…' }),
+        spent && value ? h('span', { class: value.total - centsToEuro(spent.total) >= 0 ? 'pos' : 'neg', text: ` · Bilanz ${value.total - centsToEuro(spent.total) >= 0 ? '+' : '−'}${formatEuro(Math.abs(value.total - centsToEuro(spent.total)))}` }) : null,
+        h('span', { class: 'muted', text: ' ›' })),
       value && value.unpriced ? h('p', { class: 'muted small', text: `${value.unpriced} Exemplare ohne Preis nicht mitgerechnet · Preise: Scryfall (Cardmarket), täglich aktualisiert` }) : h('p', { class: 'muted small', text: 'Preise: Scryfall (Cardmarket), täglich aktualisiert' }));
   }
 
@@ -117,7 +123,7 @@ export function mount(container, ctx) {
   async function refreshNumbers() {
     if (refreshing) return refreshing;
     refreshing = (async () => {
-      try { [value, overall] = await Promise.all([repo.collectionValue(), repo.overallProgress()]); } catch { /* ohne Daten */ }
+      try { [value, overall, spent] = await Promise.all([repo.collectionValue(), repo.overallProgress(), repo.expenseSummary()]); } catch { /* ohne Daten */ }
       renderOverview();
       render();
     })().finally(() => { refreshing = null; });
@@ -128,6 +134,6 @@ export function mount(container, ctx) {
   render();
   refreshNumbers();
   repo.refreshSets().then(render).catch((err) => toast(err.message || 'Sets konnten nicht geladen werden', { type: 'error' }));
-  const offs = [bus.on('collection', refreshNumbers), bus.on('settings', refreshNumbers), bus.on('sets', render), bus.on('weekly-update', refreshNumbers), bus.on('package', refreshNumbers)];
+  const offs = [bus.on('collection', refreshNumbers), bus.on('settings', refreshNumbers), bus.on('sets', render), bus.on('weekly-update', refreshNumbers), bus.on('package', refreshNumbers), bus.on('expenses', refreshNumbers)];
   return () => { offs.forEach((f) => f()); if (abort) abort.abort(); };
 }
