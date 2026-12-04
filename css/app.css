@@ -438,3 +438,27 @@ details.english summary { cursor: pointer; color: var(--muted); font-size: .85re
 .expense-month h3 { display: flex; justify-content: space-between; margin: 1rem 0 .3rem; }
 .expense-row { display: flex; align-items: center; gap: .5rem; padding: .5rem .2rem; border-bottom: 1px solid color-mix(in srgb, var(--line) 50%, transparent); }
 .expense-row .grow, .field.grow { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+
+/* ---------- 3.4: Farben je Set ---------- */
+.color-strip { list-style: none; display: flex; flex-wrap: wrap; gap: .35rem; margin: .5rem 0 0; padding: 0; }
+.color-chip { display: inline-flex; align-items: center; gap: .3rem; padding: .15rem .5rem .15rem .3rem; border-radius: 999px; background: rgba(255,255,255,.07); font-size: .82rem; font-variant-numeric: tabular-nums; }
+.color-chip.done { background: rgba(240, 140, 40, .22); }
+.cdot { display: inline-block; width: .95rem; height: .95rem; border-radius: 50%; border: 1px solid rgba(0,0,0,.45); flex: none; vertical-align: -.15rem; margin-right: .3rem; }
+.color-chip .cdot { margin-right: 0; }
+.cdot.c-W { background: #f8f4dc; }
+.cdot.c-U { background: #3b82c4; }
+.cdot.c-B { background: #3a3340; }
+.cdot.c-R { background: #d9452b; }
+.cdot.c-G { background: #2f8a4b; }
+.cdot.c-M { background: conic-gradient(#f8f4dc 0 20%, #3b82c4 0 40%, #3a3340 0 60%, #d9452b 0 80%, #2f8a4b 0); }
+.cdot.c-C { background: #b9b4ad; }
+.cdot.c-L { background: #8a6a45; border-radius: 3px; }
+
+/* ---------- 3.4: Gemeinsame Live-Sammlung ---------- */
+.row.end { justify-content: flex-end; }
+.sync-pill { display: block; margin: 0 0 .5rem; font-size: .88rem; color: inherit; text-decoration: none; }
+.sync-status { margin: .25rem 0; font-weight: 600; }
+.sync-room { margin-bottom: .5rem; }
+.room-code { font-family: ui-monospace, monospace; font-size: 1.35rem; letter-spacing: .08em; text-align: center; padding: .6rem; border-radius: .5rem; background: rgba(255,255,255,.08); user-select: all; }
+.room-input { font-family: ui-monospace, monospace; text-transform: uppercase; letter-spacing: .06em; }
+.sync-server { margin-top: .75rem; }

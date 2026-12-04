@@ -5,6 +5,8 @@ import { isBasicType, BASIC_LANDS } from '../../core/basics.js';
 import { localized } from '../../core/i18n.js';
 import { variantTags, compareCollectorNumbers } from '../../core/variants.js';
 import { progressBar } from '../components/overlay.js';
+import { colorStrip } from '../components/colorStrip.js';
+import { colorBreakdown } from '../../core/filters.js';
 import { filterControl } from '../components/filterBar.js';
 import { cardGrid, tileState } from '../components/cardGrid.js';
 import { binder } from '../components/binder.js';
@@ -53,7 +55,8 @@ export function mount(container, ctx, params) {
         h('span', { class: 'muted', text: ` · ${c.percent} %` }),
         h('strong', { class: 'set-value', title: 'Wert der eingetragenen Karten in diesem Set', text: setValue === null ? '' : formatEuro(setValue) }),
         statsBtn),
-      progressBar(c.percent, 'Set-Fortschritt'));
+      progressBar(c.percent, 'Set-Fortschritt'),
+      colorStrip(colorBreakdown(groups, repo.view())));
   }
 
   function renderGrid() {

@@ -5,6 +5,7 @@ import { progressBar } from '../components/overlay.js';
 import { shareOrDownload } from '../share.js';
 import { APP_VERSION, LIMITS, SET_TYPE_LABEL } from '../../config.js';
 import { clampInt } from '../../core/security.js';
+import { syncSection } from '../components/syncPanel.js';
 
 function radioGroup(name, label, options, value, onChange) {
   return h('fieldset', { class: 'field' },
@@ -187,11 +188,13 @@ export function mount(container, ctx) {
     shareOrDownload(listOut(), `mtg-sammlung-liste-${new Date().toISOString().slice(0, 10)}.${csv ? 'csv' : 'txt'}`, csv ? 'text/csv' : 'text/plain');
   });
 
+  const live = syncSection(ctx);
   container.append(
     installBanner(ctx),
+    live.el,
     h('section', { class: 'card-section' },
-      h('h2', { text: 'Sammlungen verbinden' }),
-      h('p', { class: 'muted small', text: 'Teile deine Sammlung als Datei (z. B. per WhatsApp). Die andere Person fügt sie hier hinzu – dann seht ihr eure Karten gemeinsam. Für den neuesten Stand einfach erneut teilen und hinzufügen; es wird aktualisiert, nicht doppelt gezählt.' }),
+      h('h2', { text: 'Sammlung als Datei teilen' }),
+      h('p', { class: 'muted small', text: 'Ohne Server: Teile deine Sammlung als Datei (z. B. per WhatsApp). Die andere Person fügt sie hier hinzu – dann seht ihr eure Karten gemeinsam. Für den neuesten Stand einfach erneut teilen und hinzufügen; es wird aktualisiert, nicht doppelt gezählt.' }),
       h('label', { class: 'field' }, h('span', { text: 'Dein Name' }), nameInput),
       h('div', { class: 'row wrap' }, shareBtn, linkBtn, linkInput),
       linkedList,
@@ -245,6 +248,6 @@ export function mount(container, ctx) {
       h('a', { class: 'small', href: 'https://scryfall.com/docs/api', text: 'Scryfall API' })),
   );
   renderStorage();
-  return () => {};
+  return () => { live.destroy(); };
 }
 

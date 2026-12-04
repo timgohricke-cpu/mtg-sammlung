@@ -38,7 +38,9 @@ spielen und nicht in Sammelbüchern suchen: Die App ist das Verzeichnis, die Kar
 19. **Sammlungsliste:** `exportCollectionList` (Text „4 Name“ oder CSV), englische Namen.
 20. **Werte:** `collectionValue()` (EUR je Set und gesamt, aus den Preisen im Kartenpaket), `overallProgress()` (Gesamtbalken über alle Karten der sichtbaren Set-Typen) – ganz oben in „Sets“; Set-Wert neben jedem Fortschrittsbalken. Spezial-Art-Standardländer stehen in jedem Set und zählen in `basicTotals()` mit.
 21. **Ausgaben** (`core/expenses.js`, Store `expenses`): Beträge in Cent, Arten, Monate, Bilanz zum Sammlungswert; Eintrag auch aus Booster-Modus und Kartenblatt.
-22. **Booster-Modus:** schnelles Erfassen per Sammlernummer oder Name, Tagesziel (Standard 4, „langsam aufbauen“).
+22. **Gemeinsame Live-Sammlung** (`core/sync.js`, `data/sync.js`, `data/supabaseTransport.js`, `ui/components/syncPanel.js`, `supabase/setup.sql`): Differenzen mit Vorgangs-ID, rev je Zeile, Outbox in meta `syncOutbox`, Raum in meta `sync`; Repository ruft `sync.recordLocal()` bei jeder eigenen Änderung, Server-Stand kommt über `repo.applyShared()` (nie zurücksenden). Supabase-Bibliothek liegt gebündelt in `src/vendor/` und wird nur bei Bedarf geladen. Server-Adresse in `config.js` (SYNC_SERVER), in der App oder im Einladungslink.
+23. **Farben je Set:** `colorBreakdown()` in `core/filters.js`, Anzeige `ui/components/colorStrip.js`.
+24. **Booster-Modus:** schnelles Erfassen per Sammlernummer oder Name, Tagesziel (Standard 4, „langsam aufbauen“).
 
 ## Technische Regeln
 

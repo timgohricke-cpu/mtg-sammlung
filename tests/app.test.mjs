@@ -28,6 +28,11 @@ import { OPPONENTS, opponentLibrary } from '../src/core/opponents.js';
 import * as codec from '../src/core/codec.js';
 import * as basics from '../src/core/basics.js';
 import * as expenses from '../src/core/expenses.js';
+import * as syncCore from '../src/core/sync.js';
+import { SyncService } from '../src/data/sync.js';
+import { createSupabaseTransport, syncErrorMessage } from '../src/data/supabaseTransport.js';
+import { FakeSyncServer } from './fakeSync.mjs';
+import { colorBreakdown } from '../src/core/filters.js';
 import { mergeCollections } from '../src/core/collection.js';
 import { parseShare, buildShare } from '../src/core/schema.js';
 import { createPackageClient, PackageError } from '../src/data/package.js';
@@ -2374,8 +2379,14 @@ describe('Oberfläche 2.0', () => {
       btn(root(), '📊 Statistik').click();
       await wait(60);
       const sheet = document.querySelector('.panel-sheet');
-      const rows = [...sheet.querySelectorAll('.stats-table tbody tr')].map((tr) => tr.textContent);
+      const rows = [...sheet.querySelectorAll('.stats-table:not(.stats-colors) tbody tr')].map((tr) => tr.textContent);
       assert.deepEqual(rows, ['Common1 von 3', 'Uncommon1 von 1', 'Rare1 von 1', 'Mythic0 von 1']);
+      const colors = [...sheet.querySelectorAll('.stats-colors tbody tr')].map((tr) => tr.textContent);
+      assert.deepEqual(colors, ['Blau1 von 2', 'Rot1 von 1', 'Grün0 von 1', 'Mehrfarbig0 von 1', 'Länder1 von 1']);
+      // Farbleiste direkt im Set-Kopf
+      assert.deepEqual([...root().querySelectorAll('.set-head .color-chip')].map((c) => c.getAttribute('aria-label')),
+        ['Blau: 1 von 2', 'Rot: 1 von 1', 'Grün: 0 von 1', 'Mehrfarbig: 0 von 1', 'Länder: 1 von 1']);
+      assert.equal(root().querySelectorAll('.set-head .color-chip.done').length, 2);
       assert.match(sheet.querySelector('tfoot').textContent, /3 von 6/);
       assert.match(sheet.querySelector('.stat-tiles').textContent, /7Exemplare aus diesem Set/);
       btn(sheet, 'Fehlende anzeigen').click();
@@ -3077,6 +3088,421 @@ describe('Ausgaben', () => {
     assert.deepEqual(res.data.expenses, []);
   });
 });
+
+describe('Farben je Set', () => {
+  test('colorBreakdown zählt jede Karte einmal je Farbkategorie, nur vorhandene Farben', () => {
+    const groups = [
+      { identity: 'a', colors: ['W'], typeLine: 'Creature' }, { identity: 'b', colors: ['W'], typeLine: 'Instant' },
+      { identity: 'c', colors: ['U', 'R'], typeLine: 'Sorcery' }, { identity: 'd', colors: [], typeLine: 'Artifact' },
+      { identity: 'e', colors: [], typeLine: 'Land' }, { identity: 'f', colors: ['X'], typeLine: 'Kaputt' },
+    ];
+    const coll = { ownsIdentity: (id) => ['a', 'c', 'e'].includes(id) };
+    const r = colorBreakdown(groups, coll);
+    assert.deepEqual(r.map((v) => `${v.key}${v.owned}/${v.total}`), ['W1/2', 'M1/1', 'C0/2', 'L1/1']);
+    assert.equal(r[0].label, 'Weiß');
+  });
+});
+
+describe('Gemeinsame Live-Sammlung: Kern', () => {
+  test('Raum-Code: 16 Zeichen aus eindeutigem Alphabet, Formatierung, Normalisierung', () => {
+    const seen = new Set();
+    for (let i = 0; i < 200; i++) {
+      const c = syncCore.newRoomCode();
+      assert.match(c, /^[A-HJ-NP-Z2-9]{16}$/);
+      seen.add(c);
+    }
+    assert.equal(seen.size, 200);
+    assert.equal(syncCore.formatRoomCode('ABCDEFGHJKMNPQRS'), 'ABCD-EFGH-JKMN-PQRS');
+    assert.equal(syncCore.normalizeRoomCode(' abcd efgh-jkmn pqrs '), 'ABCDEFGHJKMNPQRS');
+    for (const bad of ['ABCD', 'ABCDEFGHJKMNPQR0', 'ABCDEFGHJKMNPQRSX', null, 42, 'x'.repeat(100)]) assert.equal(syncCore.normalizeRoomCode(bad), null, String(bad));
+    const link = syncCore.inviteLink('https://timgohricke-cpu.github.io/mtg-sammlung/?x=1#/sets', 'ABCDEFGHJKMNPQRS');
+    assert.equal(link, 'https://timgohricke-cpu.github.io/mtg-sammlung/#/verbinden/ABCD-EFGH-JKMN-PQRS', 'Code nur hinter #');
+    const srv = { url: 'https://abcdefghijklmnopqrst.supabase.co', key: 'sb_publishable_abcdefghijklmnopqrstuvwxyz' };
+    const full = syncCore.inviteLink('https://x.github.io/app/', 'ABCDEFGHJKMNPQRS', srv);
+    assert.equal(full, 'https://x.github.io/app/#/verbinden/ABCD-EFGH-JKMN-PQRS/abcdefghijklmnopqrst/sb_publishable_abcdefghijklmnopqrstuvwxyz');
+    assert.deepEqual(syncCore.serverFromInvite('abcdefghijklmnopqrst', srv.key), srv);
+    assert.equal(syncCore.serverFromInvite('abcdefghijklmnopqrst', 'sb_secret_abcdefghijklmnopqrstuvwxyz'), null);
+    assert.equal(syncCore.serverFromInvite(null, null), null);
+  });
+
+  test('Server-Konfiguration: nur Supabase per HTTPS und nie geheime Schlüssel', () => {
+    const key = 'sb_publishable_abcdefghijklmnopqrstuvwxyz';
+    assert.deepEqual(syncCore.validServerConfig({ url: 'https://abcdefghijklmnopqrst.supabase.co/', key }), { url: 'https://abcdefghijklmnopqrst.supabase.co', key });
+    assert.equal(syncCore.validServerConfig({ url: 'http://abcdefghijklmnopqrst.supabase.co', key }), null, 'kein HTTP');
+    assert.equal(syncCore.validServerConfig({ url: 'https://evil.com/abcdefghijklmnopqrst.supabase.co', key }), null);
+    assert.equal(syncCore.validServerConfig({ url: 'https://abcdefghijklmnopqrst.supabase.co.evil.com', key }), null);
+    assert.equal(syncCore.validServerConfig({ url: 'https://abcdefghijklmnopqrst.supabase.co', key: 'sb_secret_abcdefghijklmnopqrstuvwxyz' }), null, 'geheimer Schlüssel');
+    const jwt = (role) => ['eyJhbGciOiJIUzI1NiJ9', Buffer.from(JSON.stringify({ role })).toString('base64url'), 'signaturesignaturesig'].join('.');
+    assert.equal(syncCore.validServerConfig({ url: 'https://abcdefghijklmnopqrst.supabase.co', key: jwt('service_role') }), null, 'service_role');
+    assert.ok(syncCore.validServerConfig({ url: 'https://abcdefghijklmnopqrst.supabase.co', key: jwt('anon') }));
+    assert.equal(syncCore.validServerConfig({ url: 'https://abcdefghijklmnopqrst.supabase.co', key: 'a"b<script>' + 'x'.repeat(30) }), null);
+    assert.equal(syncCore.validServerConfig(null), null);
+  });
+
+  test('Outbox: fasst zusammen, sendet Blöcke mit Vorgangs-ID, übersteht Neustart', () => {
+    const id = '11111111-1111-4111-8111-111111111111';
+    const ob = new syncCore.Outbox();
+    ob.add(id, { nonfoil: 1 }, { identity: 'x', name: 'A', set: 'aaa' });
+    ob.add(id, { nonfoil: 1, foil: 2 });
+    ob.add('basic:Plains', { nonfoil: 5 });
+    ob.add('basic:Nope', { nonfoil: 5 });
+    ob.add('kaputt', { nonfoil: 1 });
+    assert.equal(ob.size, 2);
+    ob.add('basic:Plains', { nonfoil: -5 });
+    assert.equal(ob.size, 1, '+5 und -5 heben sich auf');
+    const batch = ob.take(() => '22222222-2222-4222-8222-222222222222');
+    assert.deepEqual([batch.items[0].nonfoil, batch.items[0].foil, batch.items[0].meta.name], [2, 2, 'A']);
+    ob.add(id, { nonfoil: -1 });
+    assert.deepEqual(ob.outstanding(id), { nonfoil: 1, foil: 2, etched: 0 }, 'unterwegs + wartend');
+    assert.deepEqual(ob.outstanding(id, { op: batch.op }), { nonfoil: -1, foil: 0, etched: 0 }, 'Server hat den Block schon');
+    const again = new syncCore.Outbox(JSON.parse(JSON.stringify(ob)));
+    assert.equal(again.take(() => 'neu').op, batch.op, 'nach Neustart wird derselbe Block erneut gesendet');
+    again.confirm(batch.op);
+    assert.equal(again.take(() => '33333333-3333-4333-8333-333333333333').items[0].nonfoil, -1);
+  });
+
+  test('Server-Zeilen werden geprüft (kein Schadcode in Bildern, Grenzen)', () => {
+    assert.equal(syncCore.validRow({ id: '../etc', nonfoil: 1 }), null);
+    const r = syncCore.validRow({ id: '11111111-1111-4111-8111-111111111111', nonfoil: 1e9, foil: -3, meta: { identity: 'x', img: 'javascript:alert(1)' }, rev: 3 });
+    assert.deepEqual(r.counts, { nonfoil: 9999, foil: 0, etched: 0 });
+    const e = syncCore.buildEntry(r.id, r.counts, r.meta);
+    assert.equal(e.img, null);
+    assert.equal(syncCore.buildEntry(r.id, { nonfoil: 0, foil: 0, etched: 0 }, r.meta), null, 'leer = entfernen');
+    assert.match(syncErrorMessage({ message: 'Anonymous sign-ins are disabled' }), /anonyme Anmeldung/);
+    assert.match(syncErrorMessage({ code: 'P0002', message: 'room not found' }), /keine gemeinsame Sammlung/);
+    assert.match(syncErrorMessage({ code: 'PGRST202', message: 'x' }), /setup\.sql/);
+  });
+
+  test('Supabase-Anbindung: ruft die richtigen Funktionen auf und meldet sich anonym an', async () => {
+    const log = [];
+    let session = null;
+    const fakeClient = {
+      auth: {
+        getSession: async () => ({ data: { session } }),
+        signInAnonymously: async () => { session = { access_token: 'tok' }; log.push('anon'); return { data: { session }, error: null }; },
+      },
+      realtime: { setAuth: async (t) => log.push('auth:' + t) },
+      rpc: async (fn, args) => { log.push(fn + ':' + Object.keys(args).join(',')); return fn === 'mtg_push' ? { data: [], error: null } : { data: { id: 'r' }, error: null }; },
+      from: () => { const q = { select: () => q, eq: () => q, order: () => q, range: async (a) => ({ data: a === 0 ? new Array(1000).fill({ id: 'x' }) : [{ id: 'y' }], error: null }) }; return q; },
+      channel: (name) => { log.push('channel:' + name); const ch = { on: (ev, f) => { log.push('on:' + f.filter); return ch; }, subscribe: (cb) => { cb('SUBSCRIBED'); return ch; } }; return ch; },
+      removeChannel: async () => log.push('removed'),
+    };
+    await assert.rejects(createSupabaseTransport({ url: 'https://evil.com', key: 'x' }), /Ungültige/);
+    let opts;
+    const t = await createSupabaseTransport({ url: 'https://abcdefghijklmnopqrst.supabase.co', key: 'sb_publishable_abcdefghijklmnopqrstuvwxyz' },
+      { load: async () => ({ createClient: (u, k, o) => { opts = o; return fakeClient; } }) });
+    assert.equal(opts.auth.persistSession, true);
+    await t.ensureSession();
+    await t.ensureSession();
+    assert.equal(log.filter((x) => x === 'anon').length, 1, 'nur einmal anonym anmelden');
+    await t.createRoom('C', 'N', 'L'); await t.joinRoom('C', 'L'); await t.push('r', 'op', []); await t.leaveRoom('r');
+    assert.equal((await t.pull('r')).length, 1001, 'seitenweise laden');
+    let st = null;
+    const off = t.subscribe('rid', () => {}, (s) => { st = s; });
+    off();
+    assert.equal(st, 'live');
+    assert.ok(log.includes('mtg_create_room:p_code,p_name,p_label'));
+    assert.ok(log.includes('mtg_push:p_room,p_op,p_items'));
+    assert.ok(log.includes('on:room=eq.rid'));
+    fakeClient.rpc = async () => ({ data: null, error: { code: 'P0002', message: 'room not found' } });
+    await assert.rejects(t.joinRoom('C', 'L'), /keine gemeinsame Sammlung/);
+  });
+
+  test('setup.sql: Row Level Security, nur Funktionen schreiben, Realtime an', async () => {
+    const { readFile } = await import('node:fs/promises');
+    const sql = await readFile(new URL('../supabase/setup.sql', import.meta.url), 'utf8');
+    for (const t of ['rooms', 'room_members', 'shared_cards', 'room_ops']) assert.match(sql, new RegExp(`alter table public\\.${t} enable row level security`));
+    assert.match(sql, /revoke all on public\.rooms, public\.room_members, public\.shared_cards, public\.room_ops from anon, authenticated/);
+    assert.doesNotMatch(sql, /grant (insert|update|delete)/i);
+    assert.equal((sql.match(/security definer set search_path = ''/g) || []).length, 5);
+    assert.match(sql, /alter publication supabase_realtime add table public\.shared_cards/);
+    assert.match(sql, /code_hash/);
+  });
+});
+
+describe('Gemeinsame Live-Sammlung: zwei Handys', () => {
+  const settle = (ms = 40) => new Promise((r) => setTimeout(r, ms));
+  const SERVER = { url: 'https://abcdefghijklmnopqrst.supabase.co', key: 'sb_publishable_abcdefghijklmnopqrstuvwxyz' };
+  async function phone(server, name, storage = null) {
+    const { repo } = await makeRepo();
+    if (storage) { repo.storage = storage; await repo.init(); }
+    await repo.refreshSets();
+    await repo.setProfileName(name);
+    const t = server.transport(name);
+    const sync = await new SyncService({ repo, win: null, transportFactory: async () => t, defaultServer: SERVER }).init();
+    const prints = await repo.getSetPrints('aaa');
+    const p = (cn) => prints.find((x) => x.cn === cn);
+    return { repo, sync, t, p };
+  }
+  const count = (repo, print, f = 'nonfoil') => repo.collection.count(print.id, f);
+
+  test('Erstellen, beitreten (dazuzählen), live in beide Richtungen, Standardländer', async () => {
+    const server = new FakeSyncServer();
+    const A = await phone(server, 'Tim');
+    const B = await phone(server, 'Feli');
+    await A.repo.setCount(A.p('1'), 'nonfoil', 2);
+    await A.repo.setBasic('Forest', 10);
+    await B.repo.setCount(B.p('1'), 'nonfoil', 1);
+    await B.repo.setCount(B.p('301'), 'foil', 1);
+    await B.repo.setBasic('Forest', 5);
+    assert.equal(A.sync.state().status, 'off');
+    const room = await A.sync.create('Tim & Feli');
+    assert.equal(room.name, 'Tim & Feli');
+    assert.equal(A.sync.state().status, 'live');
+    await settle();
+    assert.equal(A.sync.outbox.size, 0, 'eigene Karten hochgeladen');
+    await B.sync.join(syncCore.formatRoomCode(room.code).toLowerCase(), { mode: 'add' });
+    await settle();
+    for (const X of [A, B]) {
+      assert.equal(count(X.repo, X.p('1')), 3, 'zusammengezählt');
+      assert.equal(count(X.repo, X.p('301'), 'foil'), 1);
+      assert.equal(X.repo.basics.Forest, 15);
+    }
+    // live: A trägt ein → B sieht es
+    await A.repo.addCopy(A.p('301'), 'foil', 1);
+    await settle(300);
+    assert.equal(count(B.repo, B.p('301'), 'foil'), 2);
+    // B entfernt → A sieht es, Karte verschwindet ganz
+    await B.repo.setCount(B.p('301'), 'foil', 0);
+    await settle(300);
+    assert.equal(A.repo.collection.get(A.p('301').id), null);
+    await B.repo.setBasic('Forest', 14);
+    await settle(300);
+    assert.equal(A.repo.basics.Forest, 14);
+    assert.equal(A.repo.view().ownsIdentity(A.p('1').identity), true);
+    // Neu geladener Stand (z. B. App neu geöffnet) bleibt gleich
+    const rows = await A.t.pull(room.id);
+    assert.equal(rows.find((r) => r.id === 'basic:Forest').nonfoil, 14);
+  });
+
+  test('Gleichzeitig +1 auf dieselbe Karte geht nicht verloren; doppelt gesendet zählt einmal', async () => {
+    const server = new FakeSyncServer();
+    const A = await phone(server, 'Tim');
+    const B = await phone(server, 'Feli');
+    const room = await A.sync.create('X');
+    await B.sync.join(room.code, { mode: 'add' });
+    await Promise.all([A.repo.addCopy(A.p('1'), 'nonfoil', 1), B.repo.addCopy(B.p('1'), 'nonfoil', 1)]);
+    await settle(400);
+    assert.equal(count(A.repo, A.p('1')), 2);
+    assert.equal(count(B.repo, B.p('1')), 2);
+    // Antwort geht verloren, nachdem der Server schon gezählt hat → erneutes Senden mit gleicher ID
+    A.t.failAfterPush = true;
+    await A.repo.addCopy(A.p('1'), 'nonfoil', 1);
+    await settle(400);
+    assert.equal(A.sync.state().status, 'offline');
+    await A.sync.connect();
+    await settle(300);
+    assert.equal(server.rooms.get(room.id).rows.get(A.p('1').id).nonfoil, 3, 'nicht doppelt gezählt');
+    assert.equal(count(A.repo, A.p('1')), 3);
+    assert.equal(count(B.repo, B.p('1')), 3);
+  });
+
+  test('Offline weiterarbeiten: Änderungen warten und werden beim Wiederverbinden zusammengeführt', async () => {
+    const server = new FakeSyncServer();
+    const A = await phone(server, 'Tim');
+    const B = await phone(server, 'Feli');
+    const room = await A.sync.create('X');
+    await B.sync.join(room.code);
+    B.t.drop();
+    await settle();
+    assert.equal(B.sync.state().status, 'offline');
+    await B.repo.setCount(B.p('2'), 'nonfoil', 2);
+    await B.repo.setBasic('Island', 3);
+    assert.equal(count(B.repo, B.p('2')), 2, 'lokal sofort sichtbar');
+    assert.equal(B.sync.state().pending, 2);
+    await A.repo.setCount(A.p('1'), 'nonfoil', 1);
+    await settle(300);
+    assert.equal(count(B.repo, B.p('1')), 0, 'offline nichts empfangen');
+    B.t.online = true;
+    await B.sync.connect();
+    await settle(300);
+    assert.equal(B.sync.state().pending, 0);
+    for (const X of [A, B]) {
+      assert.equal(count(X.repo, X.p('1')), 1);
+      assert.equal(count(X.repo, X.p('2')), 2);
+      assert.equal(X.repo.basics.Island, 3);
+    }
+  });
+
+  test('Warteschlange übersteht App-Neustart; veraltete Meldungen werden ignoriert', async () => {
+    const server = new FakeSyncServer();
+    const A = await phone(server, 'Tim');
+    const room = await A.sync.create('X');
+    A.t.drop();
+    await A.repo.setCount(A.p('2'), 'foil', 1);
+    // Neustart mit demselben Speicher
+    const repo2 = new Repository({ storage: A.repo.storage, api: A.repo.api, now: () => Date.now() });
+    await repo2.init();
+    A.t.online = true;
+    const sync2 = await new SyncService({ repo: repo2, win: null, transportFactory: async () => A.t, defaultServer: SERVER }).init();
+    assert.equal(sync2.room.id, room.id);
+    await sync2.connect();
+    await settle(300);
+    assert.equal(server.rooms.get(room.id).rows.get(A.p('2').id).foil, 1);
+    await sync2._ingest([{ id: A.p('2').id, nonfoil: 0, foil: 7, etched: 0, rev: 0, meta: null }]);
+    assert.equal(repo2.collection.count(A.p('2').id, 'foil'), 1, 'alte rev zählt nicht');
+  });
+
+  test('Beitreten ohne Übernahme sichert die eigene Sammlung; Verlassen behält die Karten; falscher Code', async () => {
+    const server = new FakeSyncServer();
+    const A = await phone(server, 'Tim');
+    const B = await phone(server, 'Feli');
+    await A.repo.setCount(A.p('1'), 'nonfoil', 1);
+    await B.repo.setCount(B.p('2'), 'nonfoil', 4);
+    const room = await A.sync.create('X');
+    await assert.rejects(B.sync.join('ABCD'), /16 Zeichen/);
+    await assert.rejects(B.sync.join('ABCD-EFGH-JKMN-PQRS'), /keine gemeinsame Sammlung/);
+    assert.equal(B.sync.active, false);
+    await B.sync.join(room.code, { mode: 'replace' });
+    await settle();
+    assert.equal(count(B.repo, B.p('2')), 0, 'eigene nicht übernommen');
+    assert.equal(count(B.repo, B.p('1')), 1);
+    assert.equal(server.rooms.get(room.id).rows.has(B.p('2').id), false);
+    await assert.rejects(B.sync.create('Y'), /schon in einer/);
+    await assert.rejects(B.sync.restoreBackup(), /verlassen/);
+    await B.sync.leave();
+    assert.equal(B.sync.state().status, 'off');
+    assert.equal(count(B.repo, B.p('1')), 1, 'Karten bleiben auf dem Handy');
+    await B.repo.addCopy(B.p('1'), 'nonfoil', 1);
+    await settle(300);
+    assert.equal(count(A.repo, A.p('1')), 1, 'nach dem Verlassen nicht mehr geteilt');
+    assert.deepEqual(await B.sync.backupInfo(), { entries: 1, at: (await B.sync.backupInfo()).at });
+    assert.equal(await B.sync.restoreBackup(), true);
+    assert.equal(count(B.repo, B.p('2')), 4);
+    assert.equal(count(B.repo, B.p('1')), 0);
+    assert.equal(server.rooms.get(room.id).members.size, 1);
+    await A.sync.leave();
+    assert.equal(server.rooms.size, 0, 'Letzter macht das Licht aus');
+  });
+
+  test('Import einer Sicherung und „Alles löschen“ während verbunden', async () => {
+    const server = new FakeSyncServer();
+    const A = await phone(server, 'Tim');
+    const B = await phone(server, 'Feli');
+    const room = await A.sync.create('X');
+    await B.sync.join(room.code);
+    const other = await makeRepo();
+    await other.repo.refreshSets();
+    const op = (await other.repo.getSetPrints('aaa')).find((x) => x.cn === '3');
+    await other.repo.setCount(op, 'nonfoil', 2);
+    await other.repo.setBasic('Swamp', 4);
+    await A.repo.importJson(await other.repo.exportJson());
+    await settle(400);
+    assert.equal(count(B.repo, B.p('3')), 2, 'importierte Karten werden geteilt');
+    // Vom Server abgelehnte Daten blockieren die Warteschlange nicht
+    const realPush = A.t.push;
+    A.t.push = async () => { const e = new Error('violates check constraint'); e.code = '23514'; throw e; };
+    await A.repo.addCopy(A.p('3'), 'nonfoil', 1);
+    await settle(400);
+    A.t.push = realPush;
+    assert.equal(A.sync.outbox.size, 0, 'abgelehnter Block verworfen');
+    assert.equal(count(A.repo, A.p('3')), 2, 'Server-Stand wiederhergestellt');
+    await A.repo.addCopy(A.p('3'), 'nonfoil', 1);
+    await settle(400);
+    assert.equal(count(B.repo, B.p('3')), 3, 'danach geht es normal weiter');
+    assert.equal(B.repo.basics.Swamp, 4);
+    await B.repo.wipeAll();
+    assert.equal(B.sync.active, false, 'Löschen trennt zuerst');
+    await settle(100);
+    assert.equal(count(A.repo, A.p('3')), 3, 'die gemeinsame Sammlung bleibt');
+  });
+});
+
+describe('Oberfläche: Gemeinsame Sammlung', () => {
+  let dom;
+  const wait = (ms = 50) => new Promise((r) => setTimeout(r, ms));
+  before(() => {
+    dom = new JSDOM('<!DOCTYPE html><html><body><div id="app"></div></body></html>', { url: 'https://localhost/mtg/#/settings', virtualConsole: new VirtualConsole(), pretendToBeVisual: true });
+    for (const k of ['window', 'document', 'Node', 'HTMLElement', 'Event', 'KeyboardEvent', 'MouseEvent', 'getComputedStyle']) globalThis[k] = k === 'window' ? dom.window : dom.window[k];
+    dom.window.scrollTo = () => {};
+  });
+
+  test('Server eintragen, erstellen, einladen, per Link beitreten, Status in den Sets, verlassen', async () => {
+    const server = new FakeSyncServer();
+    const { repo } = await makeRepo();
+    await repo.refreshSets();
+    const t = server.transport('A');
+    const sync = await new SyncService({ repo, win: null, transportFactory: async () => t, defaultServer: { url: '', key: '' } }).init();
+    const app = await import('../src/ui/app.js');
+    const root = document.getElementById('app');
+    app.createApp({ root, repo, sync, win: dom.window, installer: { available: false, installed: true, isAndroid: false, onChange() {} } });
+    await wait(80);
+    const sec = root.querySelector('.sync-section');
+    assert.match(sec.textContent, /Zuerst einmalig den Server/);
+    sec.querySelector('input[aria-label="Supabase Projekt-URL"]').value = 'http://böse.de';
+    sec.querySelector('input[aria-label="Supabase anon/publishable Schlüssel"]').value = 'sb_publishable_abcdefghijklmnopqrstuvwxyz';
+    [...sec.querySelectorAll('button')].find((b) => b.textContent === 'Server speichern').click();
+    await wait(40);
+    assert.equal(sync.hasServer, false, 'ungültige URL abgelehnt');
+    sec.querySelector('input[aria-label="Supabase Projekt-URL"]').value = 'https://abcdefghijklmnopqrst.supabase.co';
+    [...sec.querySelectorAll('button')].find((b) => b.textContent === 'Server speichern').click();
+    await wait(60);
+    assert.equal(sync.hasServer, true);
+    // Name fehlt → Hinweis
+    [...sec.querySelectorAll('button')].find((b) => /erstellen/.test(b.textContent)).click();
+    await wait(40);
+    assert.equal(sync.active, false);
+    const nameInput = sec.querySelector('input[aria-label="Dein Name (für die anderen sichtbar)"]');
+    nameInput.value = 'Tim';
+    [...sec.querySelectorAll('button')].find((b) => /erstellen/.test(b.textContent)).click();
+    await wait(40);
+    const dlg = document.querySelector('.panel-dialog');
+    assert.equal(dlg.querySelector('input').value, 'Tims Sammlung');
+    [...dlg.querySelectorAll('button')].find((b) => b.textContent === 'Erstellen').click();
+    await wait(120);
+    assert.equal(sync.active, true);
+    const inv = document.querySelector('.panel-dialog');
+    assert.equal(inv.querySelector('.room-code').textContent, syncCore.formatRoomCode(sync.room.code));
+    [...inv.querySelectorAll('button')].find((b) => b.textContent === 'Schließen').click();
+    await wait(40);
+    assert.match(root.querySelector('.sync-section .sync-status').textContent, /Live verbunden/);
+    // Sets-Übersicht zeigt den Status
+    dom.window.location.hash = '#/sets';
+    await wait(120);
+    assert.match(root.querySelector('.sync-pill').textContent, /Tims Sammlung.*Live/);
+
+    // Zweites Handy öffnet den Einladungslink
+    const dom2 = new JSDOM('<!DOCTYPE html><html><body><div id="app"></div></body></html>', { url: syncCore.inviteLink('https://localhost/mtg/', sync.room.code, sync.serverConfig()), virtualConsole: new VirtualConsole(), pretendToBeVisual: true });
+    for (const k of ['window', 'document', 'Node', 'HTMLElement', 'Event', 'KeyboardEvent', 'MouseEvent', 'getComputedStyle']) globalThis[k] = k === 'window' ? dom2.window : dom2.window[k];
+    dom2.window.scrollTo = () => {};
+    const b = await makeRepo();
+    await b.repo.refreshSets();
+    const bp = (await b.repo.getSetPrints('aaa')).find((x) => x.cn === '2');
+    await b.repo.setCount(bp, 'nonfoil', 1);
+    const sync2 = await new SyncService({ repo: b.repo, win: null, transportFactory: async () => server.transport('B'), defaultServer: { url: '', key: '' } }).init();
+    assert.equal(sync2.hasServer, false, 'Feli hat nichts eingerichtet');
+    const root2 = dom2.window.document.getElementById('app');
+    app.createApp({ root: root2, repo: b.repo, sync: sync2, win: dom2.window, installer: { available: false, installed: true, isAndroid: false, onChange() {} } });
+    await wait(120);
+    assert.equal(dom2.window.location.hash, '#/settings');
+    assert.equal(sync2.hasServer, true, 'Server kam mit dem Einladungslink');
+    const jd = dom2.window.document.querySelector('.panel-dialog');
+    assert.equal(jd.querySelector('input[aria-label="Code"]').value, syncCore.formatRoomCode(sync.room.code));
+    assert.match(jd.textContent, /Deine 1 bisherigen Einträge/);
+    assert.doesNotMatch(jd.textContent, /null|undefined/);
+    [...jd.querySelectorAll('button')].find((x) => x.textContent === 'Beitreten').click();
+    await wait(60);
+    assert.match(jd.querySelector('.error').textContent, /Namen/);
+    jd.querySelector('input[aria-label="Dein Name"]').value = 'Feli';
+    [...jd.querySelectorAll('button')].find((x) => x.textContent === 'Beitreten').click();
+    await wait(200);
+    assert.equal(sync2.active, true);
+    assert.equal(sync2.room.members, 2);
+    assert.equal(repo.collection.count(bp.id, 'nonfoil'), 1, 'Feli\'s Karte ist live bei Tim');
+    assert.match(root2.querySelector('.sync-section').textContent, /2 Geräte verbunden/);
+    // Verlassen
+    [...root2.querySelectorAll('.sync-section button')].find((x) => x.textContent === 'Verlassen').click();
+    await wait(30);
+    dom2.window.document.querySelector('.panel-dialog .btn-danger').click();
+    await wait(120);
+    assert.equal(sync2.active, false);
+    assert.match(root2.querySelector('.sync-section').textContent, /erstellen/);
+    assert.doesNotMatch(root2.textContent + root.textContent, /undefined|NaN|\[object/);
+    for (const k of ['window', 'document', 'Node', 'HTMLElement', 'Event', 'KeyboardEvent', 'MouseEvent', 'getComputedStyle']) globalThis[k] = k === 'window' ? dom.window : dom.window[k];
+  });
+});
+
+const SERVER_UI = { url: 'https://abcdefghijklmnopqrst.supabase.co', key: 'sb_publishable_abcdefghijklmnopqrstuvwxyz' };
 
 describe('Oberfläche: Ausgaben', () => {
   let dom;

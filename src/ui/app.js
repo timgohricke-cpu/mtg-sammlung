@@ -11,6 +11,7 @@ import * as decksView from './views/decksView.js';
 import * as deckView from './views/deckView.js';
 import * as playView from './views/playView.js';
 import * as expensesView from './views/expensesView.js';
+import * as joinView from './views/joinView.js';
 import { createInstaller } from './install.js';
 
 const routes = [];
@@ -27,6 +28,7 @@ registerRoute({ pattern: /^#\/pack$/, view: packView, nav: 'pack' });
 registerRoute({ pattern: /^#\/settings$/, view: settingsView, nav: 'settings' });
 registerRoute({ pattern: /^#\/decks$/, view: decksView, nav: 'decks' });
 registerRoute({ pattern: /^#\/ausgaben$/, view: expensesView, nav: 'sets' });
+registerRoute({ pattern: /^#\/verbinden\/(?<code>[A-Za-z0-9-]{16,24})(?:\/(?<ref>[a-z0-9]{10,40})\/(?<key>[A-Za-z0-9._-]{20,600}))?$/, view: joinView, nav: 'settings' });
 registerRoute({ pattern: /^#\/deck\/(?<id>d-[0-9a-z-]{6,40})$/, view: deckView, nav: 'decks' });
 registerRoute({ pattern: /^#\/play\/(?<id>d-[0-9a-z-]{6,40})$/, view: playView, nav: 'decks' });
 
@@ -49,7 +51,7 @@ export function matchRoute(hash) {
   return null;
 }
 
-export function createApp({ root, repo, win = window, installer = createInstaller(win) }) {
+export function createApp({ root, repo, win = window, installer = createInstaller(win), sync = repo.sync || null }) {
   const title = h('h1', { class: 'app-title', text: 'MTG Sammlung' });
   const back = h('a', { class: 'back', href: '#/sets', 'aria-label': 'Zurück', text: '‹' });
   back.hidden = true;
@@ -67,6 +69,8 @@ export function createApp({ root, repo, win = window, installer = createInstalle
     bus: repo.bus,
     toast,
     installer,
+    sync,
+    win,
     /** Knöpfe oben rechts in der Kopfzeile (z. B. Filter). Werden bei jedem Ansichtswechsel geleert. */
     setActions(...els) { fill(actions, ...els); },
     confirm: confirmDialog,

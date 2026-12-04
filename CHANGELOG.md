@@ -1,5 +1,17 @@
 # Änderungen
 
+## 3.4.0 – 2026-12-04
+- **Gemeinsame Live-Sammlung:** Handys zu EINER Sammlung verbinden. Wer eine Karte einträgt, ist sofort beim anderen sichtbar (Supabase, kostenlos).
+  - Erstellen → Einladungslink (z. B. WhatsApp) → Beitreten; beim Beitreten eigene Karten dazuzählen oder nicht übernehmen (wird gesichert, später wiederherstellbar).
+  - Änderungen werden als +1/−1 übertragen: gleichzeitige Änderungen gehen nie verloren, doppelt gesendete zählen nur einmal (Vorgangs-ID).
+  - Offline weiter eintragen; Warteschlange übersteht Neustarts und wird beim Wiederverbinden zusammengeführt.
+  - Status in „Sets“ (👥 Name · 🟢 Live) und unter „Mehr“; Verlassen behält die Karten auf dem Handy.
+  - Sicherheit: anonyme Anmeldung, Zugriff nur mit 16-stelligem Code (80 Bit, nur Hash gespeichert), Row Level Security, Schreiben nur über geprüfte Server-Funktionen, geheime Schlüssel werden abgelehnt, CSP erlaubt nur *.supabase.co.
+  - Server-Skript `supabase/setup.sql` + Klick-Anleitung `supabase/ANLEITUNG.md`; das Skript wird in einem echten Postgres (PGlite) getestet.
+  - Teilen per Datei heißt jetzt „Sammlung als Datei teilen“ (bleibt für Leute ohne Server).
+- **Farben je Set:** Im Set-Kopf eine Farbleiste (Weiß, Blau, Schwarz, Rot, Grün, Mehrfarbig, Farblos, Länder) mit „gesammelt/gesamt“, komplette Farben hervorgehoben; in der Set-Statistik eine Tabelle „Nach Farbe“ mit Balken.
+- 203 Tests (inkl. SQL-Test), dazu Ende-zu-Ende-Test mit zwei Browsern und der echten Supabase-Bibliothek
+
 ## 3.3.0 – 2026-12-03
 - **Ausgaben tracken:** Käufe eintragen (Booster, Display/Box, Einzelkarte, Fertigdeck/Bundle, Zubehör, Sonstiges) mit Betrag, Anzahl, Datum, optional Set und Notiz; bearbeiten und löschen.
 - Ausgaben-Seite: Gesamtsumme, Anzahl Booster mit Durchschnittspreis, Aufteilung nach Art, Liste nach Monaten, Vergleich mit dem Sammlungswert (Bilanz).

@@ -8,6 +8,7 @@ import { basicsPanel } from '../components/basicsPanel.js';
 import { centsToEuro } from '../../core/expenses.js';
 import { sanitizeSearch, safeImageUrl } from '../../core/security.js';
 import { SET_TYPE_LABEL } from '../../config.js';
+import { syncStatusText } from '../components/syncPanel.js';
 
 export function mount(container, ctx) {
   const { repo, bus, toast } = ctx;
@@ -104,8 +105,11 @@ export function mount(container, ctx) {
   }
 
   function renderOverview() {
-    const shared = repo.linked.length && repo.settings.showLinked !== false;
+    const shared = (repo.linked.length && repo.settings.showLinked !== false) || (ctx.sync && ctx.sync.active);
+    const live = ctx.sync && ctx.sync.active ? ctx.sync.state() : null;
     fill(overview,
+      live ? h('a', { class: ['sync-pill', `sync-${live.status}`], href: '#/settings', title: 'Gemeinsame Sammlung' },
+        h('span', { text: `👥 ${live.room.name}` }), h('span', { class: 'muted', text: ` · ${syncStatusText(live)}` })) : null,
       h('div', { class: 'overview-head' },
         h('span', { class: 'muted', text: shared ? 'Wert der gemeinsamen Sammlung' : 'Wert meiner Sammlung' }),
         h('strong', { class: 'overview-value', text: value ? formatEuro(value.total) : '…' })),
@@ -134,6 +138,6 @@ export function mount(container, ctx) {
   render();
   refreshNumbers();
   repo.refreshSets().then(render).catch((err) => toast(err.message || 'Sets konnten nicht geladen werden', { type: 'error' }));
-  const offs = [bus.on('collection', refreshNumbers), bus.on('settings', refreshNumbers), bus.on('sets', render), bus.on('weekly-update', refreshNumbers), bus.on('package', refreshNumbers), bus.on('expenses', refreshNumbers)];
+  const offs = [bus.on('collection', refreshNumbers), bus.on('settings', refreshNumbers), bus.on('sets', render), bus.on('weekly-update', refreshNumbers), bus.on('package', refreshNumbers), bus.on('expenses', refreshNumbers), bus.on('sync', renderOverview)];
   return () => { offs.forEach((f) => f()); if (abort) abort.abort(); };
 }

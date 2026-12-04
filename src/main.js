@@ -8,6 +8,7 @@ import { maybeAutoInstall } from './ui/components/packageLoader.js';
 import { createApp } from './ui/app.js';
 import { toast } from './ui/components/overlay.js';
 import { createInstaller } from './ui/install.js';
+import { SyncService } from './data/sync.js';
 
 // Früh anlegen, damit das Installationsangebot des Browsers nicht verpasst wird.
 const installer = createInstaller(window);
@@ -23,7 +24,8 @@ async function boot() {
 
   const { adapter, persistent } = await openStorage();
   const repo = await new Repository({ storage: adapter, api: createScryfallClient(), pkg: createPackageClient() }).init();
-  const app = createApp({ root, repo, installer });
+  const sync = await new SyncService({ repo, win: window }).init();
+  const app = createApp({ root, repo, installer, sync });
 
   // Wöchentliches Update im Hintergrund (Sets, Bannlisten, Legalitäten, Bilder), wenn online.
   setTimeout(async () => {

@@ -14,6 +14,8 @@ import { sanitizeExpense, summarizeExpenses } from '../core/expenses.js';
 import { FORMATS, DIGITAL_FORMATS } from '../core/formats.js';
 import { encodeOracle, decodeOracle, encodePrint, decodePrint, oracleToSummary, LEG_ORDER } from '../core/codec.js';
 import { validSet } from '../core/model.js';
+import { diffCounts, isZero, entryMeta, basicRowId } from '../core/sync.js';
+import { colorBreakdown } from '../core/filters.js';
 
 const SETS_MAX_AGE_MS = 3 * 24 * 3600 * 1000;
 export const WEEK_MS = 7 * 24 * 3600 * 1000;
@@ -57,6 +59,7 @@ export class Repository {
     this.basicIds = {};    // { Plains: 'id-…' } – Karten-Identität der Standardländer
     this.profile = null;   // { id, name } – diese Sammlung beim Teilen
     this.linked = [];      // verbundene Sammlungen [{ id, name, entries, basics, importedAt, exportedAt }]
+    this.sync = null;      // gemeinsame Live-Sammlung (data/sync.js), falls verbunden
     this._view = null; this._ownView = null; this._value = null;
     this.bus.on('collection', () => { this._view = null; this._ownView = null; this._value = null; });
     this.bus.on('settings', () => { this._view = null; this._value = null; });
@@ -183,7 +186,7 @@ export class Repository {
         missing.push(g);
       }
     }
-    return { groups, byRarity, copies, missing, owned, total: groups.length, ownedCount: owned.length };
+    return { groups, byRarity, byColor: colorBreakdown(groups, this.view()), copies, missing, owned, total: groups.length, ownedCount: owned.length };
   }
 
   completionOf(code) {
@@ -465,11 +468,62 @@ export class Repository {
 
   // ---------- Sammlung ----------
   async setCount(print, finish, n) {
+    const before = this.collection.get(print.id);
+    const prev = before ? { ...before.counts } : null;
+    const meta = before ? entryMeta(before) : null;
     const entry = this.collection.setCount(print, finish, n, this.now());
     if (entry) await this.storage.put('collection', entry);
     else await this.storage.delete('collection', print.id);
+    this._share(print.id, prev, entry ? entry.counts : null, entry ? entryMeta(entry) : meta);
     this.bus.emit('collection', print.identity);
     return entry;
+  }
+
+  // ---------- Gemeinsame Live-Sammlung ----------
+  attachSync(sync) { this.sync = sync; }
+
+  /** Eigene Änderung an die gemeinsame Sammlung weitergeben (falls verbunden). */
+  _share(id, before, after, meta) {
+    if (!this.sync || !this.sync.active) return;
+    const d = diffCounts(before, after);
+    if (!isZero(d)) this.sync.recordLocal(id, d, meta);
+  }
+
+  /** Alle Unterschiede zwischen zwei Ständen weitergeben (nach Import). */
+  _shareDiff(beforeEntries, beforeBasics) {
+    if (!this.sync || !this.sync.active) return;
+    const ids = new Set([...beforeEntries.keys(), ...this.collection.entries.keys()]);
+    for (const id of ids) {
+      const a = beforeEntries.get(id); const b = this.collection.get(id);
+      this._share(id, a && a.counts, b && b.counts, entryMeta(b || a));
+    }
+    for (const bl of BASIC_LANDS) {
+      const d = (this.basics[bl.key] || 0) - (beforeBasics[bl.key] || 0);
+      if (d) this.sync.recordLocal(basicRowId(bl.key), { nonfoil: d, foil: 0, etched: 0 }, null);
+    }
+  }
+
+  /**
+   * Stand vom Server übernehmen (wird NICHT zurückgesendet).
+   * entries: komplette Einträge, remove: IDs, basics: Standardländer, replaceAll: alles andere entfernen.
+   */
+  async applyShared({ entries = [], remove = [], basics = null, replaceAll = false }) {
+    if (replaceAll) {
+      const keep = new Set(entries.map((e) => e.id));
+      for (const id of [...this.collection.entries.keys()]) if (!keep.has(id)) remove.push(id);
+    }
+    for (const e of entries) this.collection.entries.set(e.id, e);
+    for (const id of remove) this.collection.entries.delete(id);
+    this.collection._index = null;
+    if (entries.length) await this.storage.putMany('collection', entries);
+    for (const id of remove) await this.storage.delete('collection', id);
+    if (basics) {
+      this.basics = sanitizeBasicCounts(basics);
+      await this.storage.put('meta', { key: 'basics', value: this.basics });
+      if (BASIC_LANDS.some((b) => this.basics[b.key] && !this.basicIds[b.key])) this.resolveBasicIds().catch(() => {});
+    }
+    this._view = null; this._ownView = null; this._value = null;
+    this.bus.emit('collection', null);
   }
 
   async addCopy(print, finish, delta = 1) {
@@ -510,8 +564,11 @@ export class Repository {
 
   async setBasic(key, count) {
     if (!BASIC_LANDS.some((b) => b.key === key)) throw new RangeError('Kein Standardland: ' + key);
+    const prev = this.basics[key] || 0;
     this.basics = sanitizeBasicCounts({ ...this.basics, [key]: count });
     await this.storage.put('meta', { key: 'basics', value: this.basics });
+    const d = (this.basics[key] || 0) - prev;
+    if (d && this.sync && this.sync.active) this.sync.recordLocal(basicRowId(key), { nonfoil: d, foil: 0, etched: 0 }, null);
     if (!this.basicIds[key]) await this.resolveBasicIds();
     this._view = null; this._ownView = null; this._value = null;
     this.bus.emit('collection', null);
@@ -856,6 +913,8 @@ export class Repository {
     const result = await parseImport(text);
     if (!result.ok) return result;
     const { entries, packs, settings, decks = [], basics = {}, expenses = [] } = result.data;
+    const beforeEntries = new Map([...this.collection.entries].map(([k, v]) => [k, { ...v, counts: { ...v.counts } }]));
+    const beforeBasics = { ...this.basics };
     if (mode === 'replace') {
       await this.storage.clear('collection');
       await this.storage.clear('packs');
@@ -886,6 +945,7 @@ export class Repository {
     } else if (mode === 'replace') { this.basics = {}; await this.storage.delete('meta', 'basics'); }
     if (decks.length) this.bus.emit('decks', null);
     if (mode === 'replace') await this.updateSettings(settings);
+    this._shareDiff(beforeEntries, beforeBasics);
     this.bus.emit('collection', null);
     return result;
   }
@@ -905,6 +965,7 @@ export class Repository {
   }
 
   async wipeAll() {
+    if (this.sync && this.sync.active) await this.sync.leave().catch(() => {});
     await this.clearCache();
     await this.storage.clear('collection');
     await this.storage.clear('packs');

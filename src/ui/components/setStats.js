@@ -5,6 +5,7 @@ import { openOverlay, progressBar, toast } from './overlay.js';
 import { RARITY_LABEL, RARITY_ORDER } from '../../config.js';
 import { displayName } from '../../core/i18n.js';
 import { compareCollectorNumbers } from '../../core/variants.js';
+import { colorDot } from './colorStrip.js';
 
 export function openSetStats(ctx, code, { showMissing } = {}) {
   const { repo } = ctx;
@@ -36,6 +37,13 @@ export function openSetStats(ctx, code, { showMissing } = {}) {
         h('tfoot', {}, h('tr', {}, h('th', { text: 'Gesamt' }), h('th', { text: `${stats.ownedCount} von ${stats.total}` }),
           h('th', { class: 'bar-cell' }, progressBar(stats.total ? (stats.ownedCount / stats.total) * 100 : 0, 'Gesamt')))));
 
+      const colorTable = h('table', { class: 'stats-table stats-colors' },
+        h('thead', {}, h('tr', {}, h('th', { text: 'Farbe' }), h('th', { text: 'Gesammelt' }), h('th', { text: '' }))),
+        h('tbody', {}, stats.byColor.map((v) => h('tr', {},
+          h('td', {}, colorDot(v.key), v.label),
+          h('td', { text: `${v.owned} von ${v.total}` }),
+          h('td', { class: 'bar-cell' }, progressBar(v.total ? (v.owned / v.total) * 100 : 0, `${v.label}: ${v.owned} von ${v.total}`))))));
+
       const listHost = h('div', { class: 'stats-list' });
       const byRarityThenNumber = (a, b) => (RARITY_ORDER[b.rarity] ?? 9) - (RARITY_ORDER[a.rarity] ?? 9) || compareCollectorNumbers(a.cn, b.cn);
       const showList = (kind) => {
@@ -57,6 +65,8 @@ export function openSetStats(ctx, code, { showMissing } = {}) {
 
       fill(body,
         table,
+        h('h3', { text: 'Nach Farbe' }),
+        colorTable,
         h('div', { class: 'stat-tiles' },
           h('div', { class: 'stat-tile' }, h('strong', { text: String(stats.ownedCount) }), h('span', { text: 'verschiedene Karten' })),
           h('div', { class: 'stat-tile' }, h('strong', { text: String(stats.copies) }), h('span', { text: 'Exemplare aus diesem Set (alle Varianten)' })),

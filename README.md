@@ -31,6 +31,8 @@ fehlende Karten ausgegraut, Varianten per Antippen, Fortschritt je Set und über
 | Sammlungen verbinden | Eigene Sammlung als Datei teilen, Partner fügt sie hinzu → gemeinsame Ansicht (👥 = nur beim Partner) |
 | Ganze Sammlung exportieren | Liste „4 Kartenname“ oder CSV (Set, Nummer, Foil) – für Deckbau in anderen Apps |
 | Standardländer mit Anzahl | Eingeben/erhöhen/verringern, unabhängig vom Set; in jedem Set als gesammelt gezählt |
+| Sammlungen live verbinden | Eine gemeinsame Sammlung auf mehreren Handys, Änderungen sofort sichtbar (einmalig Supabase einrichten: `supabase/ANLEITUNG.md`) |
+| Farben je Set | Farbleiste im Set und Tabelle in der Statistik: wie viele Karten je Farbe gesammelt |
 | Ausgaben tracken | Käufe eintragen (auch direkt beim Booster öffnen), Gesamtsumme, nach Art/Monat, Bilanz zum Sammlungswert |
 | 2–4 Booster am Tag, langsam aufbauen | „Booster öffnen“: Karten per Sammlernummer oder Name schnell erfassen, Tagesziel und Hinweis bei Erreichen |
 

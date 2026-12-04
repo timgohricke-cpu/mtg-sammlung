@@ -16,7 +16,7 @@ const TYPES = {
 const BLOCKED = /(^|[\\/])(\.|node_modules|tests|tools|package(-lock)?\.json)/;
 
 export const SECURITY_HEADERS = {
-  'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: https://cards.scryfall.io https://svgs.scryfall.io; connect-src 'self' https://api.scryfall.com; manifest-src 'self'; worker-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-ancestors 'none'",
+  'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: https://cards.scryfall.io https://svgs.scryfall.io; connect-src 'self' https://api.scryfall.com https://*.supabase.co wss://*.supabase.co; manifest-src 'self'; worker-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-ancestors 'none'",
   'X-Frame-Options': 'DENY',
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',

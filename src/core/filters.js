@@ -55,6 +55,23 @@ export function colorCategory(g) {
   return /\bLand\b/.test(g.typeLine || '') ? 'L' : 'C';
 }
 
+export const COLOR_STAT_ORDER = Object.freeze(['W', 'U', 'B', 'R', 'G', 'M', 'C', 'L']);
+export const COLOR_CATEGORY_LABEL = Object.freeze({ W: 'Weiß', U: 'Blau', B: 'Schwarz', R: 'Rot', G: 'Grün', M: 'Mehrfarbig', C: 'Farblos', L: 'Länder' });
+
+/**
+ * Wie viele Karten je Farbe gesammelt sind (jede Karte zählt einmal, Varianten egal).
+ * @returns {Array<{key, label, owned, total}>} nur Farben, die im Set vorkommen
+ */
+export function colorBreakdown(groups, collection) {
+  const map = new Map(COLOR_STAT_ORDER.map((k) => [k, { key: k, label: COLOR_CATEGORY_LABEL[k], owned: 0, total: 0 }]));
+  for (const g of groups) {
+    const slot = map.get(colorCategory(g)) || map.get('C');
+    slot.total++;
+    if (collection && collection.ownsIdentity(g.identity)) slot.owned++;
+  }
+  return [...map.values()].filter((v) => v.total > 0);
+}
+
 /** Alle Typkategorien einer Karte (eine Artefaktkreatur ist Artefakt UND Kreatur). */
 export function typeCategories(g) {
   const tl = g.typeLine || '';
