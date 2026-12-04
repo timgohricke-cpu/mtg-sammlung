@@ -1,7 +1,7 @@
 // Zentrale Konfiguration. Alles, was sich zwischen Versionen ändern kann, steht hier.
 // Änderungen an Allowlists müssen auch in index.html (Content-Security-Policy) und sw.js nachgezogen werden.
 
-export const APP_VERSION = '3.4.0';
+export const APP_VERSION = '3.4.1';
 
 /** Version des lokalen Datenbank-Schemas (IndexedDB). Bei Änderung Migration in data/storage.js ergänzen. */
 export const DB_NAME = 'mtg-sammlung';
@@ -30,7 +30,7 @@ export const ALLOWED_IMAGE_HOSTS = Object.freeze(['cards.scryfall.io', 'svgs.scr
  * Server für die gemeinsame Live-Sammlung (Supabase). Der "anon"/"publishable"-Schlüssel ist öffentlich –
  * geschützt wird über Row Level Security (supabase/setup.sql). Leer = in der App unter "Mehr" eintragen.
  */
-export const SYNC_SERVER = Object.freeze({ url: '', key: '' });
+export const SYNC_SERVER = Object.freeze({ url: 'https://sfqiqkgolylvnebwqlci.supabase.co', key: 'sb_publishable_iTHS90RW7sr17_wGg6MQ-A_T0aCARMn' });
 
 export const NETWORK = Object.freeze({
   /** Scryfall bittet um 50–100 ms Abstand zwischen Anfragen. */

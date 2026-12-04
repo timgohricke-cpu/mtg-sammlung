@@ -1,5 +1,8 @@
 # Änderungen
 
+## 3.4.1 – 2026-12-04
+- Eigener Supabase-Server fest eingebaut: „Gemeinsame Sammlung erstellen“ funktioniert ohne Einrichtung.
+
 ## 3.4.0 – 2026-12-04
 - **Gemeinsame Live-Sammlung:** Handys zu EINER Sammlung verbinden. Wer eine Karte einträgt, ist sofort beim anderen sichtbar (Supabase, kostenlos).
   - Erstellen → Einladungslink (z. B. WhatsApp) → Beitreten; beim Beitreten eigene Karten dazuzählen oder nicht übernehmen (wird gesichert, später wiederherstellbar).
