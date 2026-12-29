@@ -5,7 +5,7 @@
   "description": "Magic: The Gathering Sammlungs-App (PWA) – Sets, Varianten, Fortschritt.",
   "type": "module",
   "scripts": {
-    "test": "node --test tests/app.test.mjs tests/sql.test.mjs",
+    "test": "node --test --test-force-exit --test-concurrency=6 tests/*.test.mjs",
     "start": "node tools/serve.mjs",
     "perf": "node tools/perf/gen-data.mjs && node tools/perf/measure.mjs"
   },

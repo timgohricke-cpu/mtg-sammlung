@@ -10,7 +10,8 @@ const RETRY_MS = [2000, 5000, 15000, 30000, 60000];
 const asSyncError = (err) => (err instanceof SyncError ? err : new SyncError(err));
 
 export class SyncService {
-  constructor({ repo, transportFactory = createSupabaseTransport, defaultServer = SYNC_SERVER, win = globalThis.window, newId = () => globalThis.crypto.randomUUID() }) {
+  constructor({ repo, transportFactory = createSupabaseTransport, defaultServer = SYNC_SERVER, win = globalThis.window, newId = () => globalThis.crypto.randomUUID(), flushDelay = 250 }) {
+    this.flushDelay = flushDelay; // Änderungen kurz sammeln, dann gemeinsam senden
     this.repo = repo;
     this.storage = repo.storage;
     this.bus = repo.bus;
@@ -237,7 +238,7 @@ export class SyncService {
     this._saveOutbox();
     this._emit();
     clearTimeout(this._flushTimer);
-    this._flushTimer = setTimeout(() => this.flush().catch(() => {}), 250);
+    this._flushTimer = setTimeout(() => this.flush().catch(() => {}), this.flushDelay);
     if (this._flushTimer && this._flushTimer.unref) this._flushTimer.unref();
   }
 

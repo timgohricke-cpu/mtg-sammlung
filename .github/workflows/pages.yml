@@ -21,6 +21,20 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Tests und Paketbau laufen parallel; veröffentlicht wird nur, wenn beide grün sind.
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Tests
+        run: npm test
+
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -31,21 +45,17 @@ jobs:
         with:
           node-version: 22
 
-      - name: Tests
-        run: |
-          npm ci --no-audit --no-fund
-          npm test
-
       - name: Kalenderwoche bestimmen
         id: week
         run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
 
+      # Nur Dateien, die das Paket wirklich beeinflussen (sonst würde jede App-Änderung neu bauen).
       - name: Kartenpaket dieser Woche aus dem Cache
         id: cache
         uses: actions/cache@v4
         with:
           path: data-cache
-          key: kartenpaket-${{ steps.week.outputs.week }}-${{ hashFiles('src/core/**', 'tools/build-data.mjs') }}
+          key: kartenpaket-${{ steps.week.outputs.week }}-${{ hashFiles('tools/build-data.mjs', 'src/core/model.js', 'src/core/identity.js', 'src/core/security.js', 'src/core/variants.js', 'src/core/groups.js', 'src/core/basics.js', 'src/core/codec.js', 'src/core/formats.js', 'src/data/package.js') }}
 
       - name: Kartenpaket bauen (Scryfall-Massendaten)
         if: steps.cache.outputs.cache-hit != 'true' || github.event_name != 'push'
@@ -65,7 +75,7 @@ jobs:
           path: _site
 
   deploy:
-    needs: build
+    needs: [test, build]
     runs-on: ubuntu-latest
     environment:
       name: github-pages

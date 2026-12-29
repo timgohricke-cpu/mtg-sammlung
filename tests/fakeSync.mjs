@@ -7,7 +7,7 @@ const hash = (c) => createHash('sha256').update(norm(c)).digest('hex');
 const clamp = (n) => Math.min(9999, Math.max(0, n));
 
 export class FakeSyncServer {
-  constructor() { this.rooms = new Map(); this.subs = new Set(); this.calls = []; }
+  constructor() { this.rooms = new Map(); this.subs = new Set(); this.calls = []; this.pending = 0; }
 
   roomByCode(code) { return [...this.rooms.values()].find((r) => r.hash === hash(code)) || null; }
 
@@ -37,7 +37,6 @@ export class FakeSyncServer {
         const room = server.rooms.get(id);
         if (!room) return;
         room.members.delete(uid);
-        if (!room.members.size) server.rooms.delete(id);
       },
       async pull(id) {
         t._check('pull');
@@ -80,6 +79,6 @@ export class FakeSyncServer {
   }
 
   _broadcast(roomId, row) {
-    for (const s of this.subs) if (s.id === roomId && s.t.online) { const copy = { ...row }; setTimeout(() => s.onRow(copy), 0); }
+    for (const s of this.subs) if (s.id === roomId && s.t.online) { const copy = { ...row }; this.pending++; setTimeout(() => { this.pending--; s.onRow(copy); }, 0); }
   }
 }

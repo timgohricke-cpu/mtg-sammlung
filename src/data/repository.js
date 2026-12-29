@@ -54,6 +54,7 @@ export class Repository {
     this.printCache = new Map(); // LRU: code -> prints
     this.oracleCache = new Map(); // identity -> dekodierter Oracle-Datensatz
     this.summaries = null;
+    this.chunk = 3000;     // Karten je Häppchen beim Entpacken (danach kurz Pause für die Oberfläche)
     this._overall = null;  // Gesamtfortschritt (aus den Set-Status, ohne Kartendaten zu lesen)
     this._prices = new Map(); // Druck-ID -> Preise [eur, eurFoil, eurEtched, …] für den Sammlungswert
     this.manifestCache = null;
@@ -399,6 +400,11 @@ export class Repository {
       const st = this.setStatus.get(e.code);
       return !(st && st.v === CARD_DATA_VERSION && st.hash === e.hash);
     });
+    // Reihenfolge: zuerst Sets mit eigenen Karten, dann die neuesten – die sind sofort benutzbar,
+    // während der Rest im Hintergrund weiterlädt.
+    const mine = new Set(this.view().toArray().map((e) => e.set));
+    const rel = new Map(sets.map((s) => [s.code, s.released || '']));
+    todo.sort((a, b) => (mine.has(b.code) - mine.has(a.code)) || (rel.get(b.code) || '').localeCompare(rel.get(a.code) || ''));
     let done = 0;
     const failed = [];
     const queue = [...todo];
@@ -455,10 +461,15 @@ export class Repository {
   }
 
   // ---------- Globale Ansicht ----------
-  async getAllSummaries() {
+  /**
+   * Alle Karten (eine Zusammenfassung je Karte). onPartial(liste) wird nach den ersten Karten aufgerufen,
+   * damit die Ansicht schon etwas zeigen kann, während der Rest entpackt wird.
+   */
+  async getAllSummaries({ onPartial = null } = {}) {
     // Gleichzeitige Aufrufe teilen sich eine Berechnung.
     if (this.summaries) return this.summaries;
-    if (!this._summariesP) this._summariesP = this._buildSummaries().finally(() => { this._summariesP = null; });
+    if (onPartial) (this._partialListeners = this._partialListeners || new Set()).add(onPartial);
+    if (!this._summariesP) this._summariesP = this._buildSummaries().finally(() => { this._summariesP = null; this._partialListeners = null; });
     return this._summariesP;
   }
 
@@ -472,7 +483,10 @@ export class Repository {
       const o = decodeOracle(records[i]);
       if (o) { o.sets = o.sets.filter((c) => loaded.has(c)); if (o.sets.length) { const s = oracleToSummary(o, setsByCode); if (s) out.push(s); } }
       records[i] = null;
-      if (i % 3000 === 2999) await new Promise((r) => setTimeout(r, 0));
+      if (i % this.chunk === this.chunk - 1) {
+        if (i === this.chunk - 1 && this._partialListeners) for (const f of this._partialListeners) { try { f(out.slice()); } catch { /* Ansicht weg */ } }
+        await new Promise((r) => setTimeout(r, 0));
+      }
     }
     this.summaries = out;
     return out;

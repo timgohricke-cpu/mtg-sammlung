@@ -44,7 +44,7 @@ kann auf dem Startbildschirm installiert werden und hat ein helles und ein dunkl
 ```bash
 npm install      # nur für Tests nötig (jsdom, fake-indexeddb, PGlite)
 npm start        # lokaler Server mit Sicherheits-Headern: http://127.0.0.1:8080
-npm test         # komplette Testsuite (tests/app.test.mjs + tests/sql.test.mjs)
+npm test         # alle Tests parallel (~8 s): tests/*.test.mjs
 npm i --no-save playwright-core && npm run perf   # Leistungsmessung mit Kartenpaket in Originalgröße (braucht Chrome)
 ```
 
@@ -98,8 +98,11 @@ src/
     install.js        „App installieren“ (beforeinstallprompt)
     components/       overlay, filterBar (Filter oben rechts), symbols, cardGrid, cardSheet (Varianten-Galerie), binder, setStats, installBanner
     views/            setsView + setView (Sets-Modus), cardsView (Karten-Modus), decksView + deckView (Deckbau), playView (Testspiel), packView, settingsView
-tests/app.test.mjs    App-Tests (jsdom, simuliertes Scryfall/Supabase über tests/fakeSync.mjs)
+tests/helpers.mjs     Testdaten + Helfer (simuliertes Scryfall, makeRepo, newDom, until)
+tests/core|data|sync|ui-a|ui-b.test.mjs   Tests nach Bereich (laufen parallel)
 tests/sql.test.mjs    supabase/setup.sql in echtem Postgres (PGlite)
+tools/release.mjs     neue Version: Versionsnummern, Service-Worker-Liste, CHANGELOG
+CLAUDE.md             Kurzanleitung für die Entwicklung (Befehle, wo ist was)
 supabase/             setup.sql (Server der Live-Sammlung) + ANLEITUNG.md
 tools/serve.mjs       lokaler Server mit Sicherheits-Headern
 tools/build-data.mjs  baut das wöchentliche Kartenpaket (GitHub Actions)

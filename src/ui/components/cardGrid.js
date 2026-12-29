@@ -2,10 +2,12 @@
 import { h, clear } from '../dom.js';
 import { LIMITS } from '../../config.js';
 import { localized, smallImage } from '../../core/i18n.js';
+import { printOwnership } from '../../core/filters.js';
 
 /** Berechnet, wie eine Kachel aussehen soll. Reine Funktion – wird auch in den Tests geprüft. */
 export function tileState(group, collection, settings, contextSet = null, own = null) {
   const lang = settings.cardLanguage || 'de';
+  if (group.basicPrint) return printTileState(group, collection, settings, own, lang);
   const owned = collection.ownsIdentity(group.identity);
   const best = owned ? collection.bestOwned(group.identity, contextSet) : null;
   const anyBest = owned && !best ? collection.bestOwned(group.identity) : best;
@@ -33,12 +35,24 @@ export function tileState(group, collection, settings, contextSet = null, own = 
   };
 }
 
-export function renderTile(group, state, onOpen) {
+/** Standardland im Set: zählt genau diesen Druck (Full Art usw. als eigene Kachel). */
+function printTileState(group, collection, settings, own, lang) {
+  const p = group.standard;
+  const o = printOwnership(group, collection);
+  const mine = own ? printOwnership(group, own) : o;
+  return {
+    name: localized(p, lang).name, owned: o.owned, ownedElsewhere: false, elsewhereSet: null, copies: o.copies, special: false,
+    foil: o.foilOnly, img: smallImage(p, lang), placeholder: !o.owned && settings.missingStyle === 'placeholder',
+    shared: !!(own && o.owned && !mine.owned), tag: o.tag,
+  };
+}
+
+export function renderTile(group, state, onOpen, onLongPress = null) {
   const name = state.name || group.name;
   const label = `${name}${state.owned ? ', gesammelt' : ', fehlt'}${state.illegal ? ', ' + state.illegal : ''}`;
   const tile = h('button', {
     class: ['tile', state.owned ? 'owned' : 'missing', state.foil && 'foil', state.placeholder && 'placeholder', state.illegal && 'illegal'],
-    type: 'button', 'aria-label': label, dataset: { identity: group.identity },
+    type: 'button', 'aria-label': state.tag ? `${label}, ${state.tag}` : label, dataset: { identity: group.identity },
   });
   if (state.placeholder || !state.img) {
     tile.append(h('div', { class: 'tile-placeholder' },
@@ -54,9 +68,19 @@ export function renderTile(group, state, onOpen) {
   if (state.deckQty) badges.append(h('span', { class: 'badge badge-deck', text: `im Deck ${state.deckQty}` }));
   if (state.shared) badges.append(h('span', { class: 'badge badge-shared', text: '👥', title: 'In einer verbundenen Sammlung' }));
   if (state.special) badges.append(h('span', { class: 'badge badge-special', text: '★', title: 'Besondere Variante vorhanden' }));
+  if (state.tag) badges.append(h('span', { class: 'badge badge-tag', text: state.tag }));
   if (state.elsewhereSet) badges.append(h('span', { class: 'badge badge-else', text: state.elsewhereSet.toUpperCase(), title: 'In anderem Set gesammelt' }));
   tile.append(badges);
-  tile.addEventListener('click', () => onOpen(group));
+  // Lang drücken (oder Rechtsklick) = Details, auch wenn Antippen gerade "+1" bedeutet.
+  let timer = null;
+  let longFired = false;
+  if (onLongPress) {
+    const cancel = () => { clearTimeout(timer); timer = null; };
+    tile.addEventListener('pointerdown', () => { longFired = false; cancel(); timer = setTimeout(() => { longFired = true; onLongPress(group); }, 450); });
+    for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) tile.addEventListener(ev, cancel);
+    tile.addEventListener('contextmenu', (e) => { e.preventDefault(); if (!longFired) onLongPress(group); longFired = true; });
+  }
+  tile.addEventListener('click', () => { if (longFired) { longFired = false; return; } onOpen(group); });
   return tile;
 }
 
@@ -66,7 +90,7 @@ export function renderTile(group, state, onOpen) {
  * @param {Function} o.stateOf  (group) => tileState
  * @param {Function} o.onOpen
  */
-export function cardGrid({ groups, stateOf, onOpen }) {
+export function cardGrid({ groups, stateOf, onOpen, onLongPress = null }) {
   const grid = h('div', { class: 'grid', role: 'list' });
   const sentinel = h('div', { class: 'sentinel', 'aria-hidden': 'true' });
   const wrap = h('div', { class: 'grid-wrap' }, grid, sentinel);
@@ -79,9 +103,11 @@ export function cardGrid({ groups, stateOf, onOpen }) {
     const frag = document.createDocumentFragment();
     for (let i = rendered; i < end; i++) {
       const g = groups[i];
-      const t = renderTile(g, stateOf(g), onOpen);
+      const t = renderTile(g, stateOf(g), onOpen, onLongPress);
       t.setAttribute('role', 'listitem');
-      tiles.set(g.identity, { tile: t, group: g });
+      const entry = { tile: t, group: g };
+      if (!tiles.has(g.identity)) tiles.set(g.identity, []);
+      tiles.get(g.identity).push(entry); // eine Identität kann mehrere Kacheln haben (Standardländer je Druck)
       frag.append(t);
     }
     grid.append(frag);
@@ -105,9 +131,9 @@ export function cardGrid({ groups, stateOf, onOpen }) {
     el: wrap,
     /** Aktualisiert eine Kachel (oder alle, wenn identity null ist), ohne die Liste neu aufzubauen. */
     update(identity = null) {
-      const targets = identity ? [tiles.get(identity)].filter(Boolean) : [...tiles.values()];
+      const targets = identity ? (tiles.get(identity) || []) : [...tiles.values()].flat();
       for (const t of targets) {
-        const fresh = renderTile(t.group, stateOf(t.group), onOpen);
+        const fresh = renderTile(t.group, stateOf(t.group), onOpen, onLongPress);
         fresh.setAttribute('role', 'listitem');
         t.tile.replaceWith(fresh);
         t.tile = fresh;

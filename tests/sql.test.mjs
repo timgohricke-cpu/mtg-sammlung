@@ -56,10 +56,13 @@ ok((await as(U1, 'select * from public.room_members')).rows.length === 2, 'Mitgl
 await as(U2, 'select public.mtg_leave_room($1)', [room]);
 ok((await as(U2, 'select * from public.shared_cards')).rows.length === 0, 'nach Verlassen kein Zugriff');
 await as(U1, 'select public.mtg_leave_room($1)', [room]);
-ok((await db.query('select count(*)::int c from public.shared_cards')).rows[0].c === 0, 'Letzter löscht alles');
+ok((await db.query('select count(*)::int c from public.shared_cards')).rows[0].c === 2, 'Sammlung bleibt erhalten, auch wenn niemand mehr verbunden ist');
+ok((await as(U2, 'select public.mtg_join_room($1,$2) as r', [CODE, 'Feli'])).rows[0].r.id === room, 'Dauerlink funktioniert weiter');
+ok((await as(U2, 'select * from public.shared_cards')).rows.length === 2, 'alle Karten wieder da');
 // Limits
 for (let i = 0; i < 5; i++) await as(U3, 'select public.mtg_create_room($1,$2,$3)', ['ROOMCODE' + 'ABCDEFGH'.slice(0, 8) + i, 'r' + i, '']);
 await fails(U3, 'select public.mtg_create_room($1,$2,$3)', ['ROOMCODEXXXXXXXXX9', 'r', ''], /too many rooms/, 'max 5 Räume');
 const pub = await db.query("select tablename from pg_publication_tables where pubname='supabase_realtime'");
 ok(pub.rows.some((x) => x.tablename === 'shared_cards'), 'Realtime-Publikation');
+await db.close(); // sonst wartet Node noch ~10 s auf offene WASM-Handles
 });

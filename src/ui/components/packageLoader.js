@@ -15,9 +15,10 @@ export function startPackageDownload(ctx) {
   const { repo, toast } = ctx;
   const abort = new AbortController();
   const text = h('span', { text: 'Lade alle Karten…' });
+  const hint = h('span', { class: 'pkg-hint', text: 'Du kannst schon loslegen – fertige Sets (deine zuerst) sind sofort nutzbar.' });
   const barHost = h('div');
   const cancel = h('button', { class: 'btn btn-small', type: 'button', text: 'Abbrechen', on: { click: () => abort.abort() } });
-  const banner = h('div', { class: 'pkg-banner', role: 'status', 'aria-live': 'polite' }, h('div', { class: 'pkg-text' }, text, barHost), cancel);
+  const banner = h('div', { class: 'pkg-banner', role: 'status', 'aria-live': 'polite' }, h('div', { class: 'pkg-text' }, text, hint, barHost), cancel);
   document.body.append(banner);
   running = repo.installPackage({
     signal: abort.signal,

@@ -1,5 +1,6 @@
 // Gruppiert Drucke zu "Karten" (eine Gruppe = eine Identität). Varianten hängen an der Gruppe.
 import { pickStandard, priceFor, standardFinish, compareCollectorNumbers } from './variants.js';
+import { isBasicType } from './basics.js';
 
 /**
  * @param {Array} prints  schlanke Drucke
@@ -38,6 +39,22 @@ export function buildGroups(prints, mode = 'set') {
     });
   }
   return groups;
+}
+
+/**
+ * Standardländer im Set: jeder Druck (auch Full Art, Showcase …) wird eine eigene Kachel,
+ * damit man sie wie normale Karten eintragen kann. Für den Fortschritt zählt weiter die Gruppe.
+ */
+export function splitBasicPrints(groups) {
+  const out = [];
+  for (const g of groups) {
+    if (g.basicPrint || !isBasicType(g.typeLine)) { out.push(g); continue; }
+    for (const p of [...g.prints].sort((a, b) => compareCollectorNumbers(a.cn, b.cn))) {
+      const price = priceFor(p, standardFinish(p));
+      out.push({ ...g, key: p.id, prints: [p], standard: p, cn: p.cn, set: p.set, rarity: p.rarity, price: price ? price.value : null, basicPrint: true });
+    }
+  }
+  return out;
 }
 
 /** Schlanker Druck für Übersichten (Kachel + Filter), spart Speicher in der globalen Ansicht. */

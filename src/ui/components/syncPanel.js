@@ -57,9 +57,8 @@ export function syncSection(ctx) {
     if (!st.room) {
       const create = h('button', { class: 'btn btn-primary', type: 'button', text: '➕ Gemeinsame Sammlung erstellen' });
       create.addEventListener('click', () => busy(create, async () => {
-        if (!name.value.trim()) { name.focus(); throw new Error('Bitte zuerst deinen Namen eintragen.'); }
         await repo.setProfileName(name.value);
-        const room = await askText(ctx, { title: 'Gemeinsame Sammlung erstellen', label: 'Name der Sammlung', value: `${name.value.trim()}s Sammlung`, confirm: 'Erstellen',
+        const room = await askText(ctx, { title: 'Gemeinsame Sammlung erstellen', label: 'Name der Sammlung', value: name.value.trim() ? `${name.value.trim()}s Sammlung` : 'Unsere Sammlung', confirm: 'Erstellen',
           text: 'Deine eingetragenen Karten kommen in die gemeinsame Sammlung. Danach schickst du den Einladungslink an die andere Person.' });
         if (room === null) return;
         await sync.create(room);
@@ -68,7 +67,6 @@ export function syncSection(ctx) {
       }));
       const join = h('button', { class: 'btn', type: 'button', text: '🔑 Mit Code beitreten' });
       join.addEventListener('click', () => busy(join, async () => {
-        if (!name.value.trim()) { name.focus(); throw new Error('Bitte zuerst deinen Namen eintragen.'); }
         await repo.setProfileName(name.value);
         await openJoinDialog(ctx);
       }));
@@ -87,7 +85,6 @@ export function syncSection(ctx) {
     }
     const status = h('p', { class: ['sync-status', `sync-${st.status}`], role: 'status', text: syncStatusText(st) });
     const info = h('p', { class: 'muted small', text: `${st.room.members || 1} ${st.room.members === 1 ? 'Gerät' : 'Geräte'} verbunden${st.lastSync ? ` · zuletzt abgeglichen ${new Date(st.lastSync).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}` : ''}` });
-    const invite = h('button', { class: 'btn btn-primary', type: 'button', text: '📨 Einladen', on: { click: () => openInvite(ctx) } });
     const now = h('button', { class: 'btn', type: 'button', text: '🔄 Jetzt abgleichen' });
     now.addEventListener('click', () => busy(now, async () => { await sync.connect(); if (sync.status === 'live') toast('Abgeglichen'); else throw new Error(sync.error || 'Keine Verbindung'); }));
     const leave = h('button', { class: 'btn btn-danger', type: 'button', text: 'Verlassen' });
@@ -100,7 +97,8 @@ export function syncSection(ctx) {
     fill(body,
       h('div', { class: 'sync-room' }, h('strong', { text: `👥 ${st.room.name}` }), status, info,
         st.error && st.status !== 'live' ? h('p', { class: 'error small', text: st.error } ) : null),
-      h('div', { class: 'row wrap' }, invite, now, leave),
+      permalinkBox(ctx),
+      h('div', { class: 'row wrap' }, now, leave),
       h('label', { class: 'field' }, h('span', { text: 'Dein Name' }), name));
   }
 
@@ -131,6 +129,43 @@ function askText(ctx, { title, label, value = '', text = '', confirm = 'OK' }) {
   });
 }
 
+/** Dauerlink der gemeinsamen Sammlung (gleich für alle, ändert sich nie). */
+export function permalinkOf(ctx) {
+  const room = ctx.sync && ctx.sync.room;
+  if (!room) return null;
+  const win = ctx.win || globalThis.window;
+  return inviteLink(win.location.href, room.code, ctx.sync.serverConfig());
+}
+
+async function shareLink(ctx, text, link) {
+  const win = ctx.win || globalThis.window;
+  try {
+    if (win.navigator.share) { await win.navigator.share({ title: 'MTG Sammlung', text, url: link }); return; }
+    await win.navigator.clipboard.writeText(link);
+    ctx.toast('Link kopiert – z. B. in WhatsApp einfügen oder als Lesezeichen speichern');
+  } catch (err) { if (!err || err.name !== 'AbortError') ctx.toast('Teilen nicht möglich – bitte den Link oben markieren und kopieren', { type: 'error' }); }
+}
+
+/** Kasten mit dem Dauerlink: anzeigen, kopieren, teilen. */
+export function permalinkBox(ctx) {
+  const link = permalinkOf(ctx);
+  if (!link) return null;
+  const room = ctx.sync.room;
+  const field = h('input', { class: 'input permalink', type: 'text', readonly: true, value: link, 'aria-label': 'Dauerlink', spellcheck: 'false' });
+  field.addEventListener('focus', () => field.select());
+  const win = ctx.win || globalThis.window;
+  const copy = h('button', { class: 'btn', type: 'button', text: '📋 Kopieren' });
+  copy.addEventListener('click', async () => {
+    try { await win.navigator.clipboard.writeText(link); ctx.toast('Dauerlink kopiert'); } catch { field.focus(); field.select(); ctx.toast('Bitte den markierten Link kopieren'); }
+  });
+  const share = h('button', { class: 'btn btn-primary', type: 'button', text: '📤 Teilen', on: { click: () => shareLink(ctx, `Unsere MTG-Sammlung „${room.name}“ (immer aktuell):`, link) } });
+  return h('div', { class: 'permalink-box' },
+    h('strong', { text: '🔗 Dauerlink' }),
+    h('p', { class: 'muted small', text: 'Mit diesem Link kommt ihr jederzeit in eure gemeinsame Sammlung – auch auf einem neuen Handy oder nach dem Löschen der App. Am besten als Lesezeichen oder in eurem WhatsApp-Chat speichern. Wer den Link hat, kann mitsammeln.' }),
+    field,
+    h('div', { class: 'row wrap' }, share, copy));
+}
+
 /** Einladung: Link teilen (z. B. WhatsApp) oder Code abtippen lassen. */
 export function openInvite(ctx) {
   const room = ctx.sync && ctx.sync.room;
@@ -140,14 +175,7 @@ export function openInvite(ctx) {
   return openOverlay({
     kind: 'dialog', label: 'Einladen',
     build(panel, api) {
-      const share = h('button', { class: 'btn btn-primary', type: 'button', text: '📤 Link teilen' });
-      share.addEventListener('click', async () => {
-        const text = `Tritt meiner MTG-Sammlung „${room.name}“ bei: ${link}`;
-        try {
-          if (win.navigator.share) { await win.navigator.share({ title: 'MTG Sammlung', text }); return; }
-          await win.navigator.clipboard.writeText(text); ctx.toast('Einladung kopiert – z. B. in WhatsApp einfügen');
-        } catch (err) { if (!err || err.name !== 'AbortError') ctx.toast('Teilen nicht möglich – bitte den Code abschreiben', { type: 'error' }); }
-      });
+      const share = h('button', { class: 'btn btn-primary', type: 'button', text: '📤 Link teilen', on: { click: () => shareLink(ctx, `Tritt unserer MTG-Sammlung „${room.name}“ bei:`, link) } });
       panel.append(h('h2', { class: 'dialog-title', text: `Einladen in „${room.name}“` }),
         h('p', { class: 'muted small', text: 'Schick den Link an die Person (z. B. per WhatsApp). Wer den Link oder Code hat, kann die Sammlung sehen und bearbeiten – also nur an Leute schicken, denen du vertraust.' }),
         h('p', { class: 'room-code', 'aria-label': 'Code', text: formatRoomCode(room.code) }),
@@ -165,7 +193,7 @@ export function openJoinDialog(ctx, presetCode = '') {
       onClose: (r) => resolve(r || null),
       build(panel, api) {
         const code = h('input', { class: 'input room-input', type: 'text', maxlength: '24', value: presetCode, placeholder: 'ABCD-EFGH-JKLM-NPQR', 'aria-label': 'Code', autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false' });
-        const name = h('input', { class: 'input', type: 'text', maxlength: '30', placeholder: 'z. B. Feli', 'aria-label': 'Dein Name', value: (repo.profile && repo.profile.name) || '' });
+        const name = h('input', { class: 'input', type: 'text', maxlength: '30', placeholder: 'z. B. Feli (freiwillig)', 'aria-label': 'Dein Name', value: (repo.profile && repo.profile.name) || '' });
         const own = repo.collection.size + Object.keys(repo.basics).length;
         const add = h('input', { type: 'radio', name: 'join-mode', value: 'add', checked: true });
         const replace = h('input', { type: 'radio', name: 'join-mode', value: 'replace' });
@@ -174,13 +202,13 @@ export function openJoinDialog(ctx, presetCode = '') {
         go.addEventListener('click', async () => {
           error.textContent = '';
           if (!normalizeRoomCode(code.value)) { error.textContent = 'Der Code hat 16 Zeichen, z. B. ABCD-EFGH-JKLM-NPQR.'; code.focus(); return; }
-          if (!name.value.trim()) { error.textContent = 'Bitte deinen Namen eintragen.'; name.focus(); return; }
           go.disabled = true; go.textContent = 'Verbinde…';
           try {
             await repo.setProfileName(name.value);
             const room = await sync.join(code.value, { mode: replace.checked ? 'replace' : 'add' });
             toast(`Verbunden mit „${room.name}“ – ab jetzt live!`);
             api.close(room);
+            if (ctx.navigate) ctx.navigate('#/sets');
           } catch (err) {
             error.textContent = err.message || String(err);
             go.disabled = false; go.textContent = 'Beitreten';

@@ -92,6 +92,7 @@ function validSettings(s) {
   if (['sets', 'cards'].includes(s.startMode)) out.startMode = s.startMode;
   if (typeof s.autoUpdate === 'boolean') out.autoUpdate = s.autoUpdate;
   if (typeof s.showLinked === 'boolean') out.showLinked = s.showLinked;
+  if (typeof s.quickAdd === 'boolean') out.quickAdd = s.quickAdd;
   return out;
 }
 

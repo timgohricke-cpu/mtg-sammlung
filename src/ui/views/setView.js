@@ -1,9 +1,6 @@
 // Ein Set im Binder: Set-Logo als Binder-Hintergrund, Fortschritt "x von y", Statistik, alle Karten
 // (fehlende ausgegraut) und der Filter oben rechts.
 import { h, fill, formatEuro } from '../dom.js';
-import { isBasicType, BASIC_LANDS } from '../../core/basics.js';
-import { localized } from '../../core/i18n.js';
-import { variantTags, compareCollectorNumbers } from '../../core/variants.js';
 import { progressBar } from '../components/overlay.js';
 import { colorStrip } from '../components/colorStrip.js';
 import { colorBreakdown } from '../../core/filters.js';
@@ -11,10 +8,12 @@ import { filterControl } from '../components/filterBar.js';
 import { cardGrid, tileState } from '../components/cardGrid.js';
 import { binder } from '../components/binder.js';
 import { openSetStats } from '../components/setStats.js';
-import { buildGroups } from '../../core/groups.js';
+import { buildGroups, splitBasicPrints } from '../../core/groups.js';
 import { applyCriteria, defaultCriteria } from '../../core/filters.js';
 import { completion } from '../../core/collection.js';
 import { isSetCode } from '../../core/security.js';
+import { standardFinish } from '../../core/variants.js';
+import { localized } from '../../core/i18n.js';
 
 const remembered = new Map(); // Filter je Set für die Sitzung merken
 
@@ -34,7 +33,6 @@ export function mount(container, ctx, params) {
   ctx.setActions(filter.button);
 
   const head = h('div', { class: 'set-head' });
-  const basicsHost = h('div');
   let setValue = null;
   const gridHost = h('div');
   const statsBtn = h('button', { class: 'btn btn-small', type: 'button', text: '📊 Statistik' });
@@ -42,9 +40,32 @@ export function mount(container, ctx, params) {
     showMissing: () => { filter.apply({ status: 'missing' }); toast('Es werden nur die fehlenden Karten gezeigt – im Filter oben rechts änderbar.'); },
   }));
   const reloadBtn = h('button', { class: 'btn btn-small', type: 'button', text: 'Neu laden' });
+  // Schnell eintragen: Antippen = +1 (mit Rückgängig), lange drücken = Details
+  const quickBtn = h('button', { class: 'chip quick-toggle', type: 'button' });
+  const quickHint = h('p', { class: 'muted small quick-hint' });
+  function renderQuick() {
+    const on = !!repo.settings.quickAdd;
+    quickBtn.setAttribute('aria-pressed', String(on));
+    quickBtn.textContent = on ? '⚡ Schnell eintragen: an' : '⚡ Schnell eintragen';
+    quickHint.textContent = on ? 'Antippen = +1 · lange drücken = Details & Varianten' : '';
+  }
+  quickBtn.addEventListener('click', async () => { await repo.updateSettings({ quickAdd: !repo.settings.quickAdd }); renderQuick(); });
+  renderQuick();
+
+  async function quickAdd(g) {
+    const p = g.basicPrint ? g.standard : (g.prints.find((x) => x.isStandard) || g.standard);
+    const finish = standardFinish(p);
+    await repo.addCopy(p, finish, 1);
+    const n = repo.collection.count(p.id, finish);
+    const name = localized(p, repo.settings.cardLanguage).name;
+    toast(`${name} +1 (jetzt ${n}×${finish === 'nonfoil' ? '' : ' Foil'})`, {
+      duration: 4000,
+      action: { label: 'Rückgängig', fn: () => repo.addCopy(p, finish, -1) },
+    });
+  }
   container.append(
     binder({ logo: set && set.icon, title: set ? `${set.name} · ${code.toUpperCase()}` : code.toUpperCase() },
-      head, basicsHost, filter.summary, gridHost),
+      head, h('div', { class: 'row wrap quick-row' }, quickBtn, quickHint), filter.summary, gridHost),
     h('div', { class: 'center' }, reloadBtn));
 
   function renderHead() {
@@ -61,11 +82,12 @@ export function mount(container, ctx, params) {
 
   function renderGrid() {
     if (grid) grid.destroy();
-    const list = applyCriteria(groups, { ...criteria, lang: repo.settings.cardLanguage }, repo.view());
+    const list = applyCriteria(splitBasicPrints(groups), { ...criteria, lang: repo.settings.cardLanguage }, repo.view());
     grid = cardGrid({
       groups: list,
       stateOf: (g) => tileState(g, repo.view(), repo.settings, code, repo.ownView()),
-      onOpen: (g) => ctx.openCard(g, code),
+      onOpen: (g) => (repo.settings.quickAdd ? quickAdd(g) : ctx.openCard(g, code)),
+      onLongPress: (g) => ctx.openCard(g, code),
     });
     fill(gridHost, h('p', { class: 'muted count-line', text: `${list.length} Karten` }), grid.el);
   }
@@ -79,7 +101,6 @@ export function mount(container, ctx, params) {
       });
       groups = buildGroups(prints, 'set');
       filter.setGroups(groups);
-      renderBasics(prints);
       refreshValue();
       renderHead();
       renderGrid();
@@ -95,32 +116,6 @@ export function mount(container, ctx, params) {
     if (groups.length) renderHead();
   }
 
-  /** Standardländer dieses Sets – inkl. Spezial-Art (Full Art, Showcase …) – einzeln mit Anzahl. */
-  function renderBasics(prints) {
-    const lang = repo.settings.cardLanguage;
-    const basics = prints.filter((p) => isBasicType(p.typeLine))
-      .sort((a, b) => BASIC_LANDS.findIndex((x) => x.key === a.name) - BASIC_LANDS.findIndex((x) => x.key === b.name) || compareCollectorNumbers(a.cn, b.cn));
-    if (!basics.length) { fill(basicsHost); return; }
-    const totals = repo.basicTotals();
-    fill(basicsHost, h('details', { class: 'set-basics', open: true },
-      h('summary', {}, h('strong', { text: `Standardländer in diesem Set (${basics.length})` }),
-        h('span', { class: 'muted small', text: ' · zählen zu deinen Standardländern insgesamt' })),
-      h('div', { class: 'set-basics-row' }, basics.map((p) => {
-        const L = localized(p, lang);
-        const own = ['nonfoil', 'foil', 'etched'].reduce((s, f) => s + repo.collection.count(p.id, f), 0);
-        const tags = variantTags(p).filter((t) => t !== 'Promo');
-        const btn = h('button', { class: ['basic-print', own > 0 ? 'owned' : 'missing'], type: 'button', 'aria-label': `${L.name} #${p.cn}${tags.length ? ' ' + tags.join(' ') : ''}, ${own} Stück` },
-          L.img ? h('img', { src: L.img.s, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' }) : h('span', { text: L.name }),
-          own > 0 ? null : h('div', { class: 'veil', 'aria-hidden': 'true' }),
-          h('span', { class: 'basic-print-label', text: tags[0] || `#${p.cn}` }),
-          own > 0 ? h('span', { class: 'badge badge-ok basic-print-count', text: `${own}×` }) : null);
-        btn.addEventListener('click', () => { const g = groups.find((x) => x.identity === p.identity); if (g) ctx.openCard(g, code); });
-        return btn;
-      })),
-      h('p', { class: 'muted small', text: BASIC_LANDS.filter((b) => totals[b.key].total > 0 && basics.some((p) => p.name === b.key))
-        .map((b) => `${b.de}: ${totals[b.key].total} insgesamt`).join(' · ') || 'Tippe ein Land an, um Spezial-Art-Versionen einzutragen.' })));
-  }
-
   reloadBtn.addEventListener('click', () => load(true).then(() => toast('Set aktualisiert')));
   // Direkt geöffnet (z. B. per Lesezeichen): Set-Liste nachladen, damit Name und Logo erscheinen.
   if (!set) repo.refreshSets().then(() => { if (repo.getSet(code) && !abort.signal.aborted) ctx.navigate(`#/set/${code}`); }).catch(() => {});
@@ -128,7 +123,6 @@ export function mount(container, ctx, params) {
     bus.on('collection', (identity) => {
       if (!grid) return;
       renderHead(); grid.update(identity);
-      const cached = repo.printCache.get(code); if (cached) renderBasics(cached);
       refreshValue();
     }),
     bus.on('settings', () => grid && renderGrid()),

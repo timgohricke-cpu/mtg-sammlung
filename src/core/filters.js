@@ -2,15 +2,31 @@
 // Neue Filter/Sortierungen werden hier registriert; Filterleiste und Filterblatt bauen sich daraus auf.
 import { RARITY_ORDER } from '../config.js';
 import { sanitizeSearch } from './security.js';
-import { compareCollectorNumbers } from './variants.js';
+import { compareCollectorNumbers, FINISHES, variantTags } from './variants.js';
+
+/**
+ * Standardland-Kachel im Set (ein Druck): eigene Exemplare genau dieses Drucks. Normale Drucke gelten zusätzlich
+ * als gesammelt, wenn allgemeine Standardländer gezählt sind (die gelten für jedes Set); Spezial-Art nur einzeln.
+ */
+export function printOwnership(g, c) {
+  const p = g.standard;
+  const counts = FINISHES.map((f) => c.count(p.id, f));
+  const own = counts.reduce((a, b) => a + b, 0);
+  const tag = variantTags(p).filter((t) => t !== 'Promo')[0] || null;
+  const slot = tag ? null : c.identityIndex().get(g.identity);
+  const generic = slot ? slot.entries.filter((e) => e.basic).reduce((s, e) => s + e.counts.nonfoil, 0) : 0;
+  return { own, generic, copies: own + generic, owned: own + generic > 0, foilOnly: own > 0 && counts[0] === 0, tag };
+}
+export const ownsPrint = (g, c) => printOwnership(g, c).owned;
+const owns = (g, c) => (g.basicPrint ? ownsPrint(g, c) : c.ownsIdentity(g.identity));
 
 export const STATUS_FILTERS = Object.freeze({
   all: { label: 'Alle', test: () => true },
-  missing: { label: 'Fehlen noch', test: (g, c) => !c.ownsIdentity(g.identity) },
-  owned: { label: 'Gesammelt', test: (g, c) => c.ownsIdentity(g.identity) },
-  onlyStandard: { label: 'Nur Standard', test: (g, c) => c.ownsOnlyStandard(g.identity) },
-  missingOrStandard: { label: 'Fehlen oder nur Standard', test: (g, c) => !c.ownsIdentity(g.identity) || c.ownsOnlyStandard(g.identity) },
-  special: { label: 'Mit Variante', test: (g, c) => c.ownsSpecial(g.identity) },
+  missing: { label: 'Fehlen noch', test: (g, c) => !owns(g, c) },
+  owned: { label: 'Gesammelt', test: (g, c) => owns(g, c) },
+  onlyStandard: { label: 'Nur Standard', test: (g, c) => (g.basicPrint ? ownsPrint(g, c) : c.ownsOnlyStandard(g.identity)) },
+  missingOrStandard: { label: 'Fehlen oder nur Standard', test: (g, c) => !owns(g, c) || (!g.basicPrint && c.ownsOnlyStandard(g.identity)) },
+  special: { label: 'Mit Variante', test: (g, c) => !g.basicPrint && c.ownsSpecial(g.identity) },
 });
 
 /** Kartentypen. supertype: true = Zusatzmerkmal (z. B. Legendär), zählt nicht als Haupttyp beim Sortieren. */

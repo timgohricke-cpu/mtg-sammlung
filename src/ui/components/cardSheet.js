@@ -48,7 +48,7 @@ export function openCardSheet(ctx, { group, contextSet = null }) {
       // Standardland: Anzahl unabhängig vom Set
       const basic = BASIC_LANDS.find((b) => b.key === std.name);
       let basicBox = null;
-      if (basic) {
+      if (basic && !group.basicPrint) { // Set-Kachel eines Standardlands zählt den Druck, nicht die allgemeine Anzahl
         const input = h('input', { class: 'input input-narrow', type: 'number', min: '0', max: String(MAX_BASICS), inputmode: 'numeric', value: String(repo.basics[basic.key] || 0), 'aria-label': `Anzahl ${basic.de}` });
         const set = async (n) => { input.value = String(await repo.setBasic(basic.key, clampInt(n, 0, MAX_BASICS))); if (selected) showVariant(selected.print, selected.finish); };
         input.addEventListener('change', () => set(input.value));
@@ -83,7 +83,7 @@ export function openCardSheet(ctx, { group, contextSet = null }) {
             credit)),
         basicBox,
         sections,
-        h('div', { class: 'sheet-actions' }, loadAllBtn,
+        h('div', { class: 'sheet-actions' }, group.basicPrint ? null : loadAllBtn,
           h('button', { class: 'btn', type: 'button', text: '💶 Kauf eintragen', on: { click: () => openExpenseDialog(ctx, { category: 'single', set: contextSet || std.set, note: L.name, cents: selected ? Math.round(((selected.finish === 'nonfoil' ? selected.print.prices.eur : selected.finish === 'foil' ? selected.print.prices.eurFoil : selected.print.prices.eurEtched) || 0) * 100) || undefined : undefined }) } }),
           std.scryfallUri ? h('a', { class: 'btn btn-link', href: std.scryfallUri, text: 'Auf Scryfall ansehen' }) : null),
       ]);

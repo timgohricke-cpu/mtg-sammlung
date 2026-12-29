@@ -8,7 +8,7 @@ import { basicsPanel } from '../components/basicsPanel.js';
 import { centsToEuro } from '../../core/expenses.js';
 import { sanitizeSearch, safeImageUrl } from '../../core/security.js';
 import { SET_TYPE_LABEL } from '../../config.js';
-import { syncStatusText } from '../components/syncPanel.js';
+import { syncStatusText, openInvite } from '../components/syncPanel.js';
 
 export function mount(container, ctx) {
   const { repo, bus, toast } = ctx;
@@ -128,8 +128,10 @@ export function mount(container, ctx) {
     const shared = (repo.linked.length && repo.settings.showLinked !== false) || (ctx.sync && ctx.sync.active);
     const live = ctx.sync && ctx.sync.active ? ctx.sync.state() : null;
     fill(overview,
-      live ? h('a', { class: ['sync-pill', `sync-${live.status}`], href: '#/settings', title: 'Gemeinsame Sammlung' },
-        h('span', { text: `👥 ${live.room.name}` }), h('span', { class: 'muted', text: ` · ${syncStatusText(live)}` })) : null,
+      live ? h('div', { class: 'sync-line' },
+        h('a', { class: ['sync-pill', `sync-${live.status}`], href: '#/settings', title: 'Gemeinsame Sammlung' },
+          h('span', { text: `👥 ${live.room.name}` }), h('span', { class: 'muted', text: ` · ${syncStatusText(live)}` })),
+        h('button', { class: 'btn btn-small', type: 'button', text: '🔗 Link', 'aria-label': 'Dauerlink teilen', on: { click: () => openInvite(ctx) } })) : null,
       h('div', { class: 'overview-head' },
         h('span', { class: 'muted', text: shared ? 'Wert der gemeinsamen Sammlung' : 'Wert meiner Sammlung' }),
         h('strong', { class: 'overview-value', text: value ? formatEuro(value.total) : '…' })),

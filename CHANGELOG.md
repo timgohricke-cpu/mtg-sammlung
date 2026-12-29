@@ -1,5 +1,15 @@
 # Änderungen
 
+## 3.6.0 – 2026-12-29
+- **Dauerlink für die gemeinsame Sammlung:** Unter „Mehr“ steht der Link fest sichtbar (Kopieren/Teilen), in „Sets“ gibt es den Knopf „🔗 Link“. Mit dem Link kommt man jederzeit wieder hinein – auch auf einem neuen Handy oder nach dem Löschen der App. Wer schon verbunden ist, landet direkt in der Sammlung; aus einer anderen Sammlung kann man wechseln. Name ist freiwillig.
+- **Gemeinsame Sammlungen werden nie mehr gelöscht**, auch wenn alle sie verlassen (Server-Funktion geändert und im Supabase-Projekt eingespielt).
+- **Standardländer im Set:** Jeder Land-Druck (auch Full Art, Showcase …) ist eine eigene Karte im Set-Raster und wird wie jede andere Karte eingetragen. Er zählt zu den Standardländern insgesamt; allgemein gezählte Länder gelten weiter für die normalen Drucke. Die separate Länderleiste im Set entfällt.
+- **Schnell eintragen:** Schalter im Set – Antippen = +1 (mit „Rückgängig“), lange drücken = Details und Varianten.
+- **Sofort loslegen:** Beim ersten Laden kommen deine Sets und die neuesten zuerst; fertige Sets sind gleich benutzbar. Der Karten-Modus zeigt die ersten Karten sofort und lädt den Rest im Hintergrund.
+- **Schnellere Weiterentwicklung:** Tests in sechs parallel laufende Dateien mit gemeinsamen Helfern aufgeteilt (31 s → 8 s), Wartezeiten durch Bedingungen ersetzt; CI baut Tests und Kartenpaket parallel, npm-Cache, Paket-Cache wird nur noch bei paketrelevanten Änderungen neu gebaut; `tools/release.mjs` für Versionen; `CLAUDE.md` als Code-Karte.
+- Keine Datenänderung nötig: Sammlung, Decks, Ausgaben und Einstellungen bleiben unverändert.
+- 208 Tests
+
 ## 3.5.0 – 2026-12-29
 **Schneller** (gemessen mit Kartenpaket in Originalgröße, Chrome mit 4-fach gedrosselter CPU ≈ Mittelklasse-Handy):
 | | vorher | jetzt |

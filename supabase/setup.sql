@@ -9,6 +9,7 @@
 --  * Lesen dürfen nur Mitglieder des Raums (Row Level Security).
 --  * Schreiben geht ausschließlich über die Funktionen unten; sie prüfen Mitgliedschaft und alle Werte.
 --  * Jede Änderung trägt eine Vorgangs-ID, doppelt gesendete Änderungen zählen nur einmal.
+--  * Gemeinsame Sammlungen werden nie automatisch gelöscht (Dauerlink).
 
 create extension if not exists pgcrypto with schema extensions;
 
@@ -122,14 +123,12 @@ begin
   return jsonb_build_object('id', v_room.id, 'name', v_room.name, 'members', v_members);
 end $$;
 
--- Verlassen. Wer als Letzter geht, löscht die gemeinsame Sammlung.
+-- Verlassen. Die gemeinsame Sammlung bleibt IMMER erhalten (Dauerlink funktioniert weiter),
+-- auch wenn gerade niemand verbunden ist.
 create or replace function public.mtg_leave_room(p_room uuid)
 returns void language plpgsql security definer set search_path = '' as $$
 begin
   delete from public.room_members where room = p_room and user_id = auth.uid();
-  if not exists (select 1 from public.room_members where room = p_room) then
-    delete from public.rooms where id = p_room;
-  end if;
 end $$;
 
 -- Änderungen als Differenzen (+1, -1 …) übertragen. Gleichzeitige Änderungen gehen nie verloren.

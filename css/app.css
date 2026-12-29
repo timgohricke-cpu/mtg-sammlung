@@ -462,3 +462,19 @@ details.english summary { cursor: pointer; color: var(--muted); font-size: .85re
 .room-code { font-family: ui-monospace, monospace; font-size: 1.35rem; letter-spacing: .08em; text-align: center; padding: .6rem; border-radius: .5rem; background: rgba(255,255,255,.08); user-select: all; }
 .room-input { font-family: ui-monospace, monospace; text-transform: uppercase; letter-spacing: .06em; }
 .sync-server { margin-top: .75rem; }
+
+/* ---------- 3.6: Dauerlink ---------- */
+.permalink-box { margin: .75rem 0; padding: .75rem; border-radius: .6rem; background: rgba(240, 140, 40, .12); border: 1px solid rgba(240, 140, 40, .35); }
+.permalink-box p { margin: .3rem 0 .5rem; }
+.permalink { width: 100%; font-family: ui-monospace, monospace; font-size: .78rem; margin-bottom: .5rem; }
+.sync-line { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin-bottom: .5rem; }
+.sync-line .sync-pill { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.badge-tag { background: rgba(240, 140, 40, .9); color: #1a1208; font-size: .62rem; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------- 3.6: Schnell eintragen ---------- */
+.quick-row { align-items: center; gap: .5rem; margin: .4rem 0; }
+.quick-toggle[aria-pressed="true"] { background: rgba(240, 140, 40, .9); color: #1a1208; border-color: transparent; font-weight: 600; }
+.quick-hint { margin: 0; }
+.tile { -webkit-touch-callout: none; user-select: none; }
+.pkg-hint { display: block; font-size: .75rem; opacity: .8; }
+.loading-more { margin: .3rem 0; }
