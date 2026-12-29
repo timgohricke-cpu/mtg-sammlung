@@ -54,6 +54,8 @@ export class Repository {
     this.printCache = new Map(); // LRU: code -> prints
     this.oracleCache = new Map(); // identity -> dekodierter Oracle-Datensatz
     this.summaries = null;
+    this._overall = null;  // Gesamtfortschritt (aus den Set-Status, ohne Kartendaten zu lesen)
+    this._prices = new Map(); // Druck-ID -> Preise [eur, eurFoil, eurEtched, …] für den Sammlungswert
     this.manifestCache = null;
     this.basics = {};      // { Plains: 20 } – Standardländer, unabhängig vom Set
     this.basicIds = {};    // { Plains: 'id-…' } – Karten-Identität der Standardländer
@@ -61,8 +63,8 @@ export class Repository {
     this.linked = [];      // verbundene Sammlungen [{ id, name, entries, basics, importedAt, exportedAt }]
     this.sync = null;      // gemeinsame Live-Sammlung (data/sync.js), falls verbunden
     this._view = null; this._ownView = null; this._value = null;
-    this.bus.on('collection', () => { this._view = null; this._ownView = null; this._value = null; });
-    this.bus.on('settings', () => { this._view = null; this._value = null; });
+    this.bus.on('collection', () => { this._view = null; this._ownView = null; this._value = null; this._overall = null; });
+    this.bus.on('settings', () => { this._view = null; this._value = null; this._overall = null; });
   }
 
   /**
@@ -280,6 +282,9 @@ export class Repository {
     await this.storage.put('setStatus', status);
     this.setStatus.set(code, status);
     this.summaries = null;
+    this._overall = null;
+    this._value = null;
+    for (const id of [...this._prices.keys()]) if (this._prices.get(id).set === code) this._prices.delete(id);
     this.printCache.delete(code);
   }
 
@@ -353,6 +358,12 @@ export class Repository {
     if (!m) return { available: false };
     const step = (text, done, total) => onProgress && onProgress({ text, done, total });
     const installed = (await this.packageInfo()) || {};
+    const hiddenNow = new Set(this.settings.hiddenSetTypes || []);
+    if (installed.complete && installed.generatedAt === m.generatedAt && installed.oracleHash === m.oracle.hash
+      && m.sets.every((e) => { const st = this.setStatus.get(e.code); const set = this.getSet(e.code); return (onlyVisible && set && hiddenNow.has(set.type)) || (st && st.v === CARD_DATA_VERSION && st.hash === e.hash); })) {
+      await this.storage.put('meta', { key: 'weeklyUpdateAt', value: this.now() });
+      return { available: true, sets: 0, skipped: m.sets.length, bytes: 0, failed: [], generatedAt: m.generatedAt, unchanged: true };
+    }
     // Set-Liste aus dem Paket
     const sets = m.sets.map(validSet).filter(Boolean);
     if (sets.length) await this._saveSets(sets);
@@ -362,10 +373,17 @@ export class Repository {
       step('Lade Karteninfos…', 0, 1);
       const records = await this.pkg.oracle(m.oracle.hash, { signal });
       const clean = [];
-      for (const r of records) { const o = decodeOracle(r); if (o) clean.push(r); }
+      this.oracleCache.clear();
+      // Dekodierte Datensätze bis zum Ende der Installation im Speicher halten:
+      // spart beim Entpacken der Sets zehntausende einzelne Datenbankzugriffe.
+      for (let i = 0; i < records.length; i++) {
+        const r = records[i];
+        const o = decodeOracle(r);
+        if (o) { clean.push(r); this.oracleCache.set(o.identity, o); }
+        if (i % 3000 === 2999) await new Promise((res) => setTimeout(res, 0)); // Oberfläche bleibt bedienbar
+      }
       await this.storage.clear('oracle');
       await this.storage.putMany('oracle', clean);
-      this.oracleCache.clear();
       bytes += m.oracle.bytes;
       await this.storage.put('meta', { key: 'banlist', value: banlistFromOracle(clean, this.now()) });
       this.bus.emit('banlist', null);
@@ -401,7 +419,12 @@ export class Repository {
       }
     };
     await Promise.all(Array.from({ length: PACKAGE_PARALLEL }, worker));
-    if (!(signal && signal.aborted) && failed.length === 0) await this.storage.put('meta', { key: 'package', value: { ...info, complete: true } });
+    if (!(signal && signal.aborted) && failed.length === 0) {
+      await this.storage.put('meta', { key: 'package', value: { ...info, complete: true } });
+      await this.storage.put('meta', { key: 'weeklyUpdateAt', value: this.now() });
+    }
+    // Speicher wieder freigeben (bei Bedarf wird einzeln nachgeladen)
+    if (this.oracleCache.size > 5000) this.oracleCache.clear();
     this.summaries = null;
     if (Object.keys(this.basics).length || this.linked.length) await this.resolveBasicIds().catch(() => {});
     this.bus.emit('package', { generatedAt: m.generatedAt });
@@ -433,14 +456,26 @@ export class Repository {
 
   // ---------- Globale Ansicht ----------
   async getAllSummaries() {
-    if (!this.summaries) {
-      const setsByCode = new Map(this.sets.map((s) => [s.code, s]));
-      const loaded = new Set([...this.setStatus.keys()]);
-      this.summaries = (await this.storage.getAll('oracle'))
-        .map((r) => { const o = decodeOracle(r); if (o) o.sets = o.sets.filter((c) => loaded.has(c)); return o && o.sets.length ? oracleToSummary(o, setsByCode) : null; })
-        .filter(Boolean);
+    // Gleichzeitige Aufrufe teilen sich eine Berechnung.
+    if (this.summaries) return this.summaries;
+    if (!this._summariesP) this._summariesP = this._buildSummaries().finally(() => { this._summariesP = null; });
+    return this._summariesP;
+  }
+
+  async _buildSummaries() {
+    const setsByCode = new Map(this.sets.map((s) => [s.code, s]));
+    const loaded = new Set([...this.setStatus.keys()]);
+    const records = await this.storage.getAll('oracle');
+    const out = [];
+    // In Häppchen entpacken und dazwischen die Oberfläche atmen lassen (kein mehrsekündiges Einfrieren).
+    for (let i = 0; i < records.length; i++) {
+      const o = decodeOracle(records[i]);
+      if (o) { o.sets = o.sets.filter((c) => loaded.has(c)); if (o.sets.length) { const s = oracleToSummary(o, setsByCode); if (s) out.push(s); } }
+      records[i] = null;
+      if (i % 3000 === 2999) await new Promise((r) => setTimeout(r, 0));
     }
-    return this.summaries;
+    this.summaries = out;
+    return out;
   }
 
   /** Alle bekannten Drucke einer Karten-Identität (aus allen geladenen Sets). */
@@ -595,7 +630,13 @@ export class Repository {
   async collectionValue() {
     if (this._value) return this._value;
     const entries = this.view().toArray().filter((e) => !e.basic);
-    const records = await this.storage.getMany('cards', entries.map((e) => e.id));
+    // Preise einmal lesen und merken – danach rechnet jede Änderung nur noch im Speicher.
+    const missing = entries.filter((e) => !this._prices.has(e.id)).map((e) => e.id);
+    if (missing.length) {
+      const recs = await this.storage.getMany('cards', missing);
+      recs.forEach((r, i) => this._prices.set(missing[i], { set: r ? r.set : null, p: r && Array.isArray(r.p) ? r.p : [] }));
+    }
+    const records = entries.map((e) => this._prices.get(e.id));
     const bySet = new Map();
     let total = 0;
     let unpriced = 0;
@@ -618,17 +659,22 @@ export class Repository {
 
   /** Wie viele aller Magic-Karten (verschiedene Karten in den angezeigten Set-Typen) habe ich? */
   async overallProgress() {
+    if (this._overall) return this._overall;
+    // Alle verschiedenen Karten der sichtbaren, geladenen Sets – direkt aus den Set-Status im Speicher
+    // (früher wurden dafür alle ~38.000 Kartendatensätze aus der Datenbank gelesen).
     const hidden = new Set(this.settings.hiddenSetTypes || []);
-    const visible = new Set(this.sets.filter((s) => !hidden.has(s.type)).map((s) => s.code));
-    const view = this.view();
-    let total = 0;
-    let owned = 0;
-    for (const s of await this.getAllSummaries()) {
-      if (visible.size && !s.sets.some((c) => visible.has(c))) continue;
-      total++;
-      if (view.ownsIdentity(s.identity)) owned++;
+    const all = new Set();
+    for (const s of this.sets) {
+      if (hidden.has(s.type)) continue;
+      const st = this.setStatus.get(s.code);
+      if (st && Array.isArray(st.identities)) for (const id of st.identities) all.add(id);
     }
-    return { owned, total, percent: total ? Math.round((owned / total) * 1000) / 10 : 0 };
+    const view = this.view();
+    let owned = 0;
+    for (const id of all) if (view.ownsIdentity(id)) owned++;
+    const total = all.size;
+    this._overall = { owned, total, percent: total ? Math.round((owned / total) * 1000) / 10 : 0 };
+    return this._overall;
   }
 
   // ---------- Sammlungen verbinden ----------
@@ -957,6 +1003,8 @@ export class Repository {
     await this.storage.delete('meta', 'package');
     this.setStatus.clear();
     this.oracleCache.clear();
+    this._prices.clear();
+    this._overall = null;
     this.manifestCache = null;
     this.printCache.clear();
     this.summaries = null;

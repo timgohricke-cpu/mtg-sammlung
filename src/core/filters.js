@@ -3,7 +3,6 @@
 import { RARITY_ORDER } from '../config.js';
 import { sanitizeSearch } from './security.js';
 import { compareCollectorNumbers } from './variants.js';
-import { localized } from './i18n.js';
 
 export const STATUS_FILTERS = Object.freeze({
   all: { label: 'Alle', test: () => true },
@@ -112,7 +111,7 @@ TYPE_RANK.other = 99;
 
 export const SORTS = Object.freeze({
   number: { label: 'Sammlernummer', cmp: (a, b) => (a.set === b.set ? compareCollectorNumbers(a.cn, b.cn) : (a.released || '').localeCompare(b.released || '')) },
-  name: { label: 'Name', cmp: (a, b, lang) => nameOf(a, lang).localeCompare(nameOf(b, lang), 'de') },
+  name: { label: 'Name', cmp: (a, b, lang) => collate(nameOf(a, lang), nameOf(b, lang)) },
   cmc: { label: 'Manawert', cmp: (a, b) => (a.cmc || 0) - (b.cmc || 0) },
   color: { label: 'Farbe', cmp: (a, b) => COLOR_RANK[colorCategory(a)] - COLOR_RANK[colorCategory(b)] },
   type: { label: 'Kartentyp', cmp: (a, b) => TYPE_RANK[typeCategory(a)] - TYPE_RANK[typeCategory(b)] },
@@ -122,8 +121,14 @@ export const SORTS = Object.freeze({
   sets: { label: 'Anzahl Sets', cmp: (a, b) => a.sets.length - b.sets.length },
 });
 
+// Ein Collator statt localeCompare(…, 'de'): der legt bei jedem Vergleich intern einen neuen an (bei 38.000 Karten sehr langsam).
+const collator = new Intl.Collator('de');
+const collate = collator.compare;
+
 function nameOf(g, lang) {
-  return lang ? localized(g.standard || g, lang).name : g.name;
+  if (!lang) return g.name;
+  const p = g.standard || g;
+  return (lang === 'de' && p.de && p.de.name) || p.name || g.name || '';
 }
 
 export function defaultCriteria() {
@@ -178,6 +183,6 @@ export function applyCriteria(groups, criteria, collection) {
 
   const sort = SORTS[c.sort] || SORTS.number;
   const dir = c.dir === 'desc' ? -1 : 1;
-  out.sort((a, b) => dir * sort.cmp(a, b, c.lang) || nameOf(a, c.lang).localeCompare(nameOf(b, c.lang), 'de') || compareCollectorNumbers(a.cn, b.cn));
+  out.sort((a, b) => dir * sort.cmp(a, b, c.lang) || collate(nameOf(a, c.lang), nameOf(b, c.lang)) || compareCollectorNumbers(a.cn, b.cn));
   return out;
 }

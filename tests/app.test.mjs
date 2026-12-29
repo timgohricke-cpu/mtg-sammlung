@@ -2741,6 +2741,49 @@ describe('Kartenpaket: App', () => {
     assert.equal(apiCalls.length, 0);
   });
 
+  test('Effizienz: unverändertes Paket wird nicht neu geschrieben, Wochen-Update gilt nach Installation als erledigt', async () => {
+    const fx = await packageFixture();
+    const { repo, tick } = await makePkgRepo(fx);
+    await repo.installPackage();
+    assert.equal(repo.oracleCache.size < 5000, true);
+    assert.equal(await repo.updateDue(), false, 'direkt nach der Installation kein zweites Update');
+    tick(WEEK_MS + 1);
+    assert.equal(await repo.updateDue(), true);
+    let writes = 0;
+    const put = repo.storage.putMany.bind(repo.storage);
+    repo.storage.putMany = async (...a) => { writes++; return put(...a); };
+    const events = [];
+    const off = repo.bus.on('sets', () => events.push('sets'));
+    const r = await repo.installPackage();
+    off();
+    assert.equal(r.unchanged, true);
+    assert.equal(writes, 0, 'nichts neu geschrieben');
+    assert.deepEqual(events, [], 'Set-Liste nicht neu gezeichnet');
+    assert.equal(await repo.updateDue(), false);
+  });
+
+  test('Effizienz: Gesamtfortschritt ohne Kartendaten, Sammlungswert mit Preis-Cache', async () => {
+    const fx = await packageFixture();
+    const { repo } = await makePkgRepo(fx);
+    await repo.installPackage();
+    const reads = [];
+    for (const m of ['getAll', 'getMany']) { const f = repo.storage[m].bind(repo.storage); repo.storage[m] = async (store, ...a) => { reads.push(`${m}:${store}`); return f(store, ...a); }; }
+    const before = await repo.overallProgress();
+    assert.equal(reads.length, 0, 'kein Lesen der Kartendatenbank');
+    const prints = await repo.getSetPrints('aaa');
+    await repo.setCount(prints.find((x) => x.cn === '1'), 'nonfoil', 2);
+    const after = await repo.overallProgress();
+    assert.equal(after.owned, before.owned + 1);
+    reads.length = 0;
+    const v1 = await repo.collectionValue();
+    assert.equal(reads.filter((r) => r === 'getMany:cards').length, 1);
+    await repo.setCount(prints.find((x) => x.cn === '1'), 'nonfoil', 3);
+    reads.length = 0;
+    const v2 = await repo.collectionValue();
+    assert.equal(reads.length, 0, 'Preise kommen aus dem Speicher');
+    assert.ok(v2.total > v1.total);
+  });
+
   test('Wöchentliches Update über das Paket lädt nur geänderte Sets', async () => {
     const fx = await packageFixture();
     const { repo, tick } = await makePkgRepo(fx);

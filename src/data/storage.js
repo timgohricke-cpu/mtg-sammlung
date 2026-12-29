@@ -97,10 +97,15 @@ export class IndexedDbAdapter {
   count(store) { return this._run(store, 'readonly', (s) => s.count()); }
 
   async putMany(store, values) {
-    const tx = this.db.transaction(store, 'readwrite');
-    const s = tx.objectStore(store);
-    for (const v of values) s.put(v);
-    await txDone(tx);
+    // Große Mengen in Blöcken schreiben: jedes put() serialisiert sofort – 38.000 auf einmal frieren die Oberfläche ein.
+    const CHUNK = 2000;
+    for (let i = 0; i < values.length || i === 0; i += CHUNK) {
+      const tx = this.db.transaction(store, 'readwrite');
+      const s = tx.objectStore(store);
+      for (const v of values.slice(i, i + CHUNK)) s.put(v);
+      await txDone(tx);
+      if (i + CHUNK < values.length) await new Promise((r) => setTimeout(r, 0));
+    }
   }
 
   async deleteByIndex(store, index, value) {

@@ -6,7 +6,8 @@
   "type": "module",
   "scripts": {
     "test": "node --test tests/app.test.mjs tests/sql.test.mjs",
-    "start": "node tools/serve.mjs"
+    "start": "node tools/serve.mjs",
+    "perf": "node tools/perf/gen-data.mjs && node tools/perf/measure.mjs"
   },
   "engines": {
     "node": ">=20"

@@ -1,5 +1,23 @@
 # Änderungen
 
+## 3.5.0 – 2026-12-29
+**Schneller** (gemessen mit Kartenpaket in Originalgröße, Chrome mit 4-fach gedrosselter CPU ≈ Mittelklasse-Handy):
+| | vorher | jetzt |
+|---|---|---|
+| Erstinstallation aller Karten | 183 s | 79 s |
+| danach blockiert | 114 s | 0,3 s |
+| App-Start bis Sets sichtbar | 38 s | 2,5 s |
+| Karten-Modus öffnen | 62 s | 7,7 s (längste Blockade 1,3 s statt 3 s) |
+| Suche | 1,6 s | 0,7 s |
+- Gesamtfortschritt wird aus den Set-Infos im Speicher berechnet statt alle ~38.000 Kartendatensätze zu lesen.
+- Unverändertes Kartenpaket wird beim Wochen-Update nicht neu geschrieben; nach der Erstinstallation läuft kein zweites Update.
+- Installation entpackt Sets mit den Karteninfos im Speicher (keine zehntausende Einzelzugriffe), schreibt große Mengen in Blöcken.
+- Sammlungswert merkt sich Preise – jede Änderung wird nur noch im Speicher nachgerechnet.
+- Set-Liste baut nur sichtbare Zeilen (weitere beim Scrollen); mehrere Änderungen kurz nacheinander werden zusammengefasst.
+- Sortieren mit einem wiederverwendeten Collator, Euro-Formatierer wird nur einmal angelegt, lange Schleifen geben die Oberfläche zwischendurch frei.
+- Neu: `npm run perf` (Werkzeuge in `tools/perf/`), Masterprompt gestrafft.
+- 205 Tests
+
 ## 3.4.1 – 2026-12-04
 - Eigener Supabase-Server fest eingebaut: „Gemeinsame Sammlung erstellen“ funktioniert ohne Einrichtung.
 

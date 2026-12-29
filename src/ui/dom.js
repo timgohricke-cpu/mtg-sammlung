@@ -78,11 +78,18 @@ export function fill(el, ...children) {
 }
 
 /** Betrag in Euro, z. B. "1.234,56 €". */
+const formatters = new Map();
+/** Intl-Formatierer sind teuer anzulegen – einmal pro Währung. */
+function currencyFormat(currency) {
+  if (!formatters.has(currency)) formatters.set(currency, new Intl.NumberFormat('de-DE', { style: 'currency', currency }));
+  return formatters.get(currency);
+}
+
 export function formatEuro(value) {
-  return new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' }).format(Number(value) || 0);
+  return currencyFormat('EUR').format(Number(value) || 0);
 }
 
 export function formatPrice(price) {
   if (!price) return '–';
-  return new Intl.NumberFormat('de-DE', { style: 'currency', currency: price.currency }).format(price.value);
+  return currencyFormat(price.currency).format(price.value);
 }

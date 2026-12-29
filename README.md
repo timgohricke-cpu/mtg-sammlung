@@ -42,9 +42,10 @@ kann auf dem Startbildschirm installiert werden und hat ein helles und ein dunkl
 ## Starten
 
 ```bash
-npm install      # nur für Tests nötig (jsdom, fake-indexeddb)
+npm install      # nur für Tests nötig (jsdom, fake-indexeddb, PGlite)
 npm start        # lokaler Server mit Sicherheits-Headern: http://127.0.0.1:8080
-npm test         # komplette Testsuite (tests/app.test.mjs)
+npm test         # komplette Testsuite (tests/app.test.mjs + tests/sql.test.mjs)
+npm i --no-save playwright-core && npm run perf   # Leistungsmessung mit Kartenpaket in Originalgröße (braucht Chrome)
 ```
 
 Ohne Node genügt jeder statische Webserver. Die App braucht keinen Build-Schritt.
@@ -97,8 +98,12 @@ src/
     install.js        „App installieren“ (beforeinstallprompt)
     components/       overlay, filterBar (Filter oben rechts), symbols, cardGrid, cardSheet (Varianten-Galerie), binder, setStats, installBanner
     views/            setsView + setView (Sets-Modus), cardsView (Karten-Modus), decksView + deckView (Deckbau), playView (Testspiel), packView, settingsView
-tests/app.test.mjs    alle Tests
+tests/app.test.mjs    App-Tests (jsdom, simuliertes Scryfall/Supabase über tests/fakeSync.mjs)
+tests/sql.test.mjs    supabase/setup.sql in echtem Postgres (PGlite)
+supabase/             setup.sql (Server der Live-Sammlung) + ANLEITUNG.md
 tools/serve.mjs       lokaler Server mit Sicherheits-Headern
+tools/build-data.mjs  baut das wöchentliche Kartenpaket (GitHub Actions)
+tools/perf/           synthetisches Paket in Originalgröße + Messung in Chrome
 _headers              Sicherheits-Header für Netlify/Cloudflare Pages
 ```
 

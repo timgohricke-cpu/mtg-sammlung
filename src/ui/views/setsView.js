@@ -1,6 +1,6 @@
 // Sets-Modus: alle Papier-Sets als Binder-Rücken. Die Sets mit den meisten gesammelten Karten stehen oben,
 // jedes Set hat einen Balken mit "x von y". Dazu Massen-Download und Installationsknopf.
-import { h, fill, formatEuro } from '../dom.js';
+import { h, fill, clear, formatEuro } from '../dom.js';
 import { progressBar } from '../components/overlay.js';
 import { installBanner } from '../components/installBanner.js';
 import { startPackageDownload } from '../components/packageLoader.js';
@@ -98,10 +98,30 @@ export function mount(container, ctx) {
     const loaded = all.filter(({ set }) => repo.isSetLoaded(set.code)).length;
     const v = repo.view();
     summary.textContent = `${all.length} Sets · ${loaded} geladen · ${v.uniqueIdentities()} verschiedene Karten · ${v.totalCopies()} Exemplare${repo.linked.length && repo.settings.showLinked !== false ? ' (gemeinsam)' : ''}`;
-    const frag = document.createDocumentFragment();
-    for (const r of rows) frag.append(row(r));
-    fill(list, frag);
+    renderRows(rows);
     if (rows.length === 0) list.append(h('p', { class: 'empty', text: repo.sets.length ? 'Kein Set gefunden.' : 'Noch keine Sets geladen.' }));
+  }
+
+  // Bei ~1000 Sets nur sichtbare Zeilen bauen: erst ein Stapel, weitere beim Scrollen.
+  const BATCH = 60;
+  let pending = [];
+  let observer = null;
+  const sentinel = h('div', { class: 'list-sentinel', 'aria-hidden': 'true' });
+  function renderMore() {
+    const frag = document.createDocumentFragment();
+    for (const r of pending.splice(0, BATCH)) frag.append(row(r));
+    sentinel.before(frag);
+    if (!pending.length) { sentinel.remove(); if (observer) observer.disconnect(); }
+  }
+  function renderRows(rows) {
+    pending = rows.slice();
+    clear(list);
+    list.append(sentinel);
+    const IO = globalThis.IntersectionObserver;
+    if (!IO) { while (pending.length) renderMore(); return; }
+    if (!observer) observer = new IO((es) => { if (es.some((e) => e.isIntersecting)) renderMore(); }, { rootMargin: '1200px 0px' });
+    renderMore();
+    if (pending.length) observer.observe(sentinel);
   }
 
   function renderOverview() {
@@ -124,10 +144,15 @@ export function mount(container, ctx) {
   }
 
   let refreshing = null;
+  // Mehrere Änderungen kurz hintereinander (z. B. Live-Sammlung, Import) → nur einmal neu zeichnen.
+  let again = false;
   async function refreshNumbers() {
-    if (refreshing) return refreshing;
+    if (refreshing) { again = true; return refreshing; }
     refreshing = (async () => {
-      try { [value, overall, spent] = await Promise.all([repo.collectionValue(), repo.overallProgress(), repo.expenseSummary()]); } catch { /* ohne Daten */ }
+      do {
+        again = false;
+        try { [value, overall, spent] = await Promise.all([repo.collectionValue(), repo.overallProgress(), repo.expenseSummary()]); } catch { /* ohne Daten */ }
+      } while (again);
       renderOverview();
       render();
     })().finally(() => { refreshing = null; });
@@ -139,5 +164,5 @@ export function mount(container, ctx) {
   refreshNumbers();
   repo.refreshSets().then(render).catch((err) => toast(err.message || 'Sets konnten nicht geladen werden', { type: 'error' }));
   const offs = [bus.on('collection', refreshNumbers), bus.on('settings', refreshNumbers), bus.on('sets', render), bus.on('weekly-update', refreshNumbers), bus.on('package', refreshNumbers), bus.on('expenses', refreshNumbers), bus.on('sync', renderOverview)];
-  return () => { offs.forEach((f) => f()); if (abort) abort.abort(); };
+  return () => { offs.forEach((f) => f()); if (abort) abort.abort(); if (observer) observer.disconnect(); };
 }
